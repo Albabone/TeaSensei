@@ -1,0 +1,43 @@
+package com.teasensei.app
+import kotlin.math.roundToInt
+import org.json.JSONObject
+import org.json.JSONArray
+
+data class Tea(val id:Int,val name:String,val chinese:String,val pinyin:String,val category:String,val region:String,val taste:String,val astringency:Int,val body:Int,val roast:String,val temp:Int,val grams:Double,val pours:List<Int>,val potSeconds:Int,val fact:String) {
+    val storage:String get()=if(category=="Пуэр"||category=="Тёмный") "Сухое чистое место без посторонних запахов и прямого света; избегать сырости и конденсата." else "Герметичная непрозрачная упаковка, прохлада и сухость; вдали от запахов."
+    val caffeine:String get()="Содержит кофеин. Его количество зависит от сырья, партии, массы и экстракции; точное значение без анализа неизвестно."
+}
+enum class Method(val title:String,val min:Int,val max:Int,val defaultWater:Int) { GONGFU("Проливы",50,600,120), POT("Чайник",100,1500,500), THERMOS("Термос",250,2000,1000), RESIN("Смола",100,2000,500) }
+enum class Strength(val title:String,val factor:Double){ SOFT("Мягкий",.8), BALANCED("Сбалансированный",1.0), RICH("Насыщенный",1.2) }
+data class Recipe(val teaId:Int,val method:Method,val water:Int,val grams:Double,val temp:Int,val times:List<Int>,val str:Strength=Strength.BALANCED,val basket:Boolean=true) {
+    fun json()=JSONObject().put("tea",teaId).put("method",method.name).put("water",water).put("grams",grams).put("temp",temp).put("times",JSONArray(times)).put("strength",str.name).put("basket",basket)
+    companion object { fun read(s:String):Recipe { val j=JSONObject(s); val a=j.getJSONArray("times"); val method=Method.valueOf(j.getString("method"));val r=Recipe(j.getInt("tea"),method,j.getInt("water"),j.getDouble("grams"),j.getInt("temp"),List(a.length()){a.getInt(it)},Strength.valueOf(j.optString("strength","BALANCED")),j.optBoolean("basket",true));require(r.teaId in 0..51&&r.water in method.min..method.max&&r.grams.isFinite()&&r.grams in 0.0..200.0&&r.temp in 50..100&&r.times.size in 1..30&&r.times.all{it in 1..3600});return r } }
+}
+object Brew {
+    fun calculate(t:Tea, m:Method, water:Int, strength:Strength=Strength.BALANCED, resin:Double=0.0, basket:Boolean=true):Recipe {
+        val mode=if(t.category=="Концентрат") Method.RESIN else m
+        val w=water.coerceIn(mode.min,mode.max)
+        val g=when(mode) {
+            Method.GONGFU -> t.grams*w/100
+            Method.POT -> (if(t.category in listOf("Зелёный","Жёлтый","Ароматизированный")) 1.1 else if(t.category=="Белый") 1.3 else 1.25)*w/100
+            Method.THERMOS -> (if(basket) .85 else .45)*w/100
+            Method.RESIN -> resin
+        }
+        val grams=if(mode==Method.RESIN) resin.coerceAtLeast(0.0) else (g*strength.factor*10).roundToInt()/10.0
+        val time=when(mode){
+            Method.GONGFU -> t.pours
+            Method.POT -> listOf(t.potSeconds)
+            Method.THERMOS -> listOf(if(basket) (t.potSeconds*1.5).roundToInt() else 300)
+            Method.RESIN -> listOf(45)
+        }
+        val temp=if(mode==Method.THERMOS&&!basket) (t.temp-5).coerceAtLeast(70) else t.temp
+        return Recipe(t.id,mode,w,grams,temp,time,strength,basket)
+    }
+    fun adapt(r:Recipe,index:Int,feedback:Int):Recipe {
+        val factor=when(feedback){-1->1.2;1->.75;else->1.0}
+        return r.copy(times=r.times.mapIndexed { i,v -> if(i>index) (v*factor).roundToInt().coerceIn(3,3600) else v })
+    }
+}
+fun loadTeas(lines:List<String>)=lines.filter{it.isNotBlank()}.mapIndexed { i,line ->
+    val p=line.split("|");Tea(i,p[0],p[1],p[2],p[3],p[4],p[5],p[6].toInt(),p[7].toInt(),p[8],p[9].toInt(),p[10].toDouble(),p[11].split(",").map{it.toInt()},p[12].toInt(),p[13])
+}

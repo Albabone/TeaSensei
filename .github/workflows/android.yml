@@ -1,0 +1,63 @@
+name: Android CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TeaSensei-debug
+          path: app/build/outputs/apk/debug/*.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reports
+          path: app/build/reports/
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build signed release
+        env:
+          TEASENSEI_KEYSTORE_B64: ${{ secrets.TEASENSEI_KEYSTORE_B64 }}
+          TEASENSEI_STORE_PASSWORD: ${{ secrets.TEASENSEI_STORE_PASSWORD }}
+          TEASENSEI_KEY_PASSWORD: ${{ secrets.TEASENSEI_KEY_PASSWORD }}
+          TEASENSEI_KEY_ALIAS: ${{ secrets.TEASENSEI_KEY_ALIAS }}
+        run: |
+          test -n "$TEASENSEI_KEYSTORE_B64" || { echo "Signing is not configured"; exit 1; }
+          export TEASENSEI_KEYSTORE="$RUNNER_TEMP/tea-release.jks"
+          printf '%s' "$TEASENSEI_KEYSTORE_B64" | base64 --decode > "$TEASENSEI_KEYSTORE"
+          chmod 600 "$TEASENSEI_KEYSTORE"
+          trap 'rm -f "$TEASENSEI_KEYSTORE"' EXIT
+          gradle --no-daemon testDebugUnitTest lintDebug assembleRelease
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/release/app-release.apk
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" app/build/outputs/apk/release/app-release.apk --generate-notes

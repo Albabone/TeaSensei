@@ -1,0 +1,136 @@
+package com.teasensei.app
+import android.app.*
+import android.content.*
+import android.media.*
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.net.Uri
+import android.os.IBinder
+import kotlinx.coroutines.flow.MutableStateFlow
+
+data class Track(val title:String,val style:String,val raw:Int,val signal:Int)
+object TrackLibrary {
+ val tracks=listOf(
+  Track("Тихий сад","Щипковые струны",R.raw.track00,R.raw.signal00),
+  Track("Лунный чай","Мягкая цитра",R.raw.track01,R.raw.signal01),
+  Track("Горный туман","Флейтовая атмосфера",R.raw.track02,R.raw.signal02),
+  Track("Дождь над Уишань","Дождь и струны",R.raw.track03,R.raw.signal03),
+  Track("Ночная беседка","Медитативные тона",R.raw.track04,R.raw.signal04),
+  Track("Бамбуковая тропа","Щипковые струны",R.raw.track05,R.raw.signal05),
+  Track("Золотой лист","Мягкая цитра",R.raw.track06,R.raw.signal06),
+  Track("Речной фонарь","Флейтовая атмосфера",R.raw.track07,R.raw.signal07),
+  Track("Туманная долина","Дождь и струны",R.raw.track08,R.raw.signal08),
+  Track("Вечерний храм","Медитативные тона",R.raw.track09,R.raw.signal09),
+  Track("Зимняя сосна","Щипковые струны",R.raw.track10,R.raw.signal10),
+  Track("Путь облаков","Мягкая цитра",R.raw.track11,R.raw.signal11),
+  Track("Нефритовый ручей","Флейтовая атмосфера",R.raw.track12,R.raw.signal12),
+  Track("Тихая крыша","Дождь и струны",R.raw.track13,R.raw.signal13),
+  Track("Дыхание гор","Медитативные тона",R.raw.track14,R.raw.signal14)
+ )
+}
+
+data class Playing(val title:String="",val playing:Boolean=false,val volume:Float=.6f,val error:String="")
+object MusicControl {
+ val state=MutableStateFlow(Playing())
+ var onTimerSignal:(()->Unit)?=null
+ fun send(c:Context,action:String,title:String="",uri:String="",value:Float=.6f,repeat:Boolean=false,queue:IntArray=intArrayOf()){
+   val i=Intent(c,MusicService::class.java).setAction(action).putExtra("title",title).putExtra("uri",uri).putExtra("value",value).putExtra("repeat",repeat).putExtra("queue",queue)
+   if(action=="play")c.startForegroundService(i) else if(state.value.title.isNotBlank())c.startService(i)
+ }
+}
+class MusicService:Service(){
+ private var player:MediaPlayer?=null
+ private lateinit var session:MediaSession
+ private val handler=android.os.Handler(android.os.Looper.getMainLooper())
+ private lateinit var audio:AudioManager
+ private lateinit var focus:AudioFocusRequest
+ private var title=""
+ private var volume=.6f
+ private var gain=1f
+ private var fade:android.animation.ValueAnimator?=null
+ private var queue=intArrayOf()
+ private var at=0
+ private var looping=false
+ private var resumeAfterFocus=false
+ private var destroyed=false
+ override fun onBind(i:Intent?):IBinder?=null
+ override fun onCreate(){
+  super.onCreate()
+  audio=getSystemService(AudioManager::class.java)
+  MusicControl.onTimerSignal={if(isPlaying()){fadeTo(.2f);handler.postDelayed({if(isPlaying())fadeTo(1f)},3500)}}
+  focus=AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+    .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+    .setOnAudioFocusChangeListener{change->when(change){
+      AudioManager.AUDIOFOCUS_LOSS->{resumeAfterFocus=false;pause()}
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT->{resumeAfterFocus=isPlaying();pause()}
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK->{gain=.25f;applyVolume()}
+      AudioManager.AUDIOFOCUS_GAIN->{gain=1f;applyVolume();if(resumeAfterFocus){resumeAfterFocus=false;resume()}}
+    }}.build()
+  getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("music","Музыкальная комната",NotificationManager.IMPORTANCE_LOW))
+  session=MediaSession(this,"TeaSensei").apply{
+    setCallback(object:MediaSession.Callback(){
+      override fun onPlay(){resume()}
+      override fun onPause(){pause()}
+      override fun onStop(){stopSmooth()}
+      override fun onSkipToNext(){next()}
+    });isActive=true
+  }
+ }
+ private fun isPlaying()=runCatching{player?.isPlaying==true}.getOrDefault(false)
+ private fun action(a:String)=PendingIntent.getService(this,a.hashCode(),Intent(this,MusicService::class.java).setAction(a),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+ private fun notification():Notification {
+  val playing=isPlaying()
+  val actions=PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or (if(queue.size>1)PlaybackState.ACTION_SKIP_TO_NEXT else 0L)
+  session.setPlaybackState(PlaybackState.Builder().setActions(actions).setState(if(playing)PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,runCatching{player?.currentPosition?.toLong()?:0L}.getOrDefault(0L),if(playing)1f else 0f).build())
+  session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).putString(MediaMetadata.METADATA_KEY_ARTIST,"TeaSensei").build())
+  return Notification.Builder(this,"music").setSmallIcon(R.drawable.ic_tea).setContentTitle(title).setContentText("Чайная комната").setContentIntent(PendingIntent.getActivity(this,2,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+   .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0,1))
+   .addAction(Notification.Action.Builder(R.drawable.ic_tea,if(playing)"Пауза" else "Продолжить",action(if(playing)"pause" else "resume")).build())
+   .addAction(Notification.Action.Builder(R.drawable.ic_tea,if(queue.size>1)"Следующая" else "Стоп",action(if(queue.size>1)"next" else "stop")).build()).setOngoing(playing).build()
+ }
+ private fun publish(){if(destroyed)return;MusicControl.state.value=Playing(title,isPlaying(),volume);getSystemService(NotificationManager::class.java).notify(43,notification())}
+ private fun applyVolume(){runCatching{player?.setVolume(volume*gain,volume*gain)}}
+ private fun fadeTo(target:Float,end:(()->Unit)?=null){
+   fade?.cancel();fade=android.animation.ValueAnimator.ofFloat(gain,target).apply{
+    duration=850;addUpdateListener{gain=it.animatedValue as Float;applyVolume()}
+    if(end!=null)addListener(object:android.animation.AnimatorListenerAdapter(){var cancelled=false;override fun onAnimationCancel(animation:android.animation.Animator){cancelled=true};override fun onAnimationEnd(animation:android.animation.Animator){if(!cancelled)end()}})
+    start()
+   }
+ }
+ private fun resume(){runCatching{if(audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED){player?.start();gain=0f;fadeTo(1f);publish()}}}
+ private fun pause(){fade?.cancel();runCatching{player?.pause();publish()}}
+ private fun stopSmooth(){if(isPlaying())fadeTo(0f){stopSelf()}else stopSelf()}
+ private fun next(){
+   if(queue.isEmpty()){stopSmooth();return}
+   if(at+1>=queue.size){if(looping)at=0 else {stopSmooth();return}}else at++
+   val t=TrackLibrary.tracks[queue[at]];play(t.title,"android.resource://$packageName/${t.raw}")
+ }
+ private fun play(name:String,raw:String){
+    fade?.cancel();player?.release();player=null;title=name
+    startForeground(43,notification());publish()
+    try {
+      val uri=Uri.parse(raw);require(uri.scheme=="content"||uri.scheme=="android.resource"&&uri.authority==packageName)
+      val m=MediaPlayer();player=m
+      m.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+      m.setDataSource(this,uri)
+      m.isLooping=looping&&queue.size<=1
+      m.setOnPreparedListener{if(audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED){gain=0f;applyVolume();it.start();fadeTo(1f);publish()}else{MusicControl.state.value=Playing(error="Аудиофокус недоступен");stopSelf()}}
+      m.setOnCompletionListener{if(queue.size>1)next()else stopSelf()}
+      m.setOnErrorListener{_,_,_->MusicControl.state.value=Playing(error="Не удалось воспроизвести файл");stopSelf();true}
+      m.prepareAsync()
+    }catch(e:Exception){MusicControl.state.value=Playing(error="Аудиофайл недоступен");stopSelf()}
+ }
+ override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int{
+  when(i?.action){
+   "play"->{queue=(i.getIntArrayExtra("queue")?:intArrayOf()).filter{it in TrackLibrary.tracks.indices}.toIntArray();at=0;looping=i.getBooleanExtra("repeat",false);play(i.getStringExtra("title")?:"Чайная музыка",i.getStringExtra("uri")?:"")}
+   "resume"->resume()
+   "pause"->pause()
+   "stop"->stopSmooth()
+   "next"->next()
+   "volume"->{volume=i.getFloatExtra("value",.6f).coerceIn(0f,1f);applyVolume();publish()}
+   "repeat"->{looping=i.getBooleanExtra("repeat",false);runCatching{player?.isLooping=looping&&queue.size<=1}}
+  }
+  return START_NOT_STICKY
+ }
+ override fun onDestroy(){destroyed=true;MusicControl.onTimerSignal=null;fade?.cancel();handler.removeCallbacksAndMessages(null);audio.abandonAudioFocusRequest(focus);player?.release();player=null;session.release();MusicControl.state.value=Playing(error=MusicControl.state.value.error);stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy()}
+}
