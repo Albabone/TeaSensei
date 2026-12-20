@@ -1,5 +1,5 @@
 """Fresh-install smoke test on a dedicated Android emulator. Never use on a user's device."""
-import re, subprocess, time, pathlib, xml.etree.ElementTree as ET
+import re, struct, subprocess, time, pathlib, xml.etree.ElementTree as ET
 OUT=pathlib.Path('device-smoke');OUT.mkdir(exist_ok=True)
 PACKAGE='com.teasensei.app'
 def adb(*args,timeout=45):
@@ -51,12 +51,20 @@ def relaunch():
     adb('shell','am','force-stop',PACKAGE)
     adb('shell','am','start','-W','-n',PACKAGE+'/.MainActivity');time.sleep(2)
 def swipe(up=True):
-    size=adb('shell','wm','size').decode()
-    w,h=map(int,re.findall(r'(\d+)x(\d+)',size)[-1])
-    y1,y2=(int(h*.70),int(h*.30)) if up else (int(h*.30),int(h*.70))
-    adb('shell','input','swipe',str(w//2),str(y1),str(w//2),str(y2),'350');time.sleep(.7)
+    # wm size reports the natural display orientation, even after rotation.
+    # Use the visible scroll container, falling back to the current framebuffer.
+    w,h=struct.unpack('>II',adb('exec-out','screencap','-p')[16:24])
+    x0,y0,x1,y1=0,0,w,h
+    for node in tree().iter('node'):
+        b=bounds(node)
+        if node.get('scrollable')=='true' and len(b)==4 and b[2]>b[0] and b[3]>b[1]:
+            x0,y0,x1,y1=b;break
+    x=(x0+x1)//2
+    top=y0+int((y1-y0)*.20);bottom=y0+int((y1-y0)*.80)
+    start,end=(bottom,top) if up else (top,bottom)
+    adb('shell','input','swipe',str(x),str(start),str(x),str(end),'350');time.sleep(.7)
 def reachable(label):
-    for _ in range(4):
+    for _ in range(7):
         try:return find(label,timeout=5)
         except RuntimeError:swipe()
     raise RuntimeError('Cannot reach '+label)
