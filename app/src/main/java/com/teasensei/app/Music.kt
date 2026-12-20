@@ -10,6 +10,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 data class Track(val title:String,val style:String,val raw:Int,val signal:Int)
 object TrackLibrary {
+ val themes=linkedMapOf(
+  "Лунный чай" to listOf(1,6,11,16,19),
+  "Тихий сад" to listOf(0,5,10,15),
+  "Горный туман" to listOf(2,7,12,17),
+  "Дождь над Уишань" to listOf(3,8,13,18),
+  "Ночная беседка" to listOf(4,9,14,19),
+  "Утренний пуэр" to listOf(15,10,6,12),
+  "Дыхание природы" to listOf(18,3,7,13,17)
+ )
+ fun queue(theme:String):List<Int> = themes[theme]?:tracks.indices.filter{tracks[it].style==theme}.ifEmpty{tracks.indices.toList()}
+ fun playTheme(c:Context,theme:String){val prefs=c.getSharedPreferences("settings",0);val all=queue(theme);val order=if(prefs.getBoolean("random",false))all.shuffled()else all;val t=tracks[order.first()];MusicControl.send(c,"play",t.title,"android.resource://${c.packageName}/${t.raw}",repeat=prefs.getBoolean("repeat",false),queue=order.toIntArray())}
+
  val tracks=listOf(
   Track("Тихий сад","Щипковые струны",R.raw.track00,R.raw.signal00),
   Track("Лунный чай","Мягкая цитра",R.raw.track01,R.raw.signal01),
@@ -25,11 +37,16 @@ object TrackLibrary {
   Track("Путь облаков","Мягкая цитра",R.raw.track11,R.raw.signal11),
   Track("Нефритовый ручей","Флейтовая атмосфера",R.raw.track12,R.raw.signal12),
   Track("Тихая крыша","Дождь и струны",R.raw.track13,R.raw.signal13),
-  Track("Дыхание гор","Медитативные тона",R.raw.track14,R.raw.signal14)
+  Track("Дыхание гор","Медитативные тона",R.raw.track14,R.raw.signal14),
+  Track("Утренний пуэр","Щипковые струны",R.raw.track15,R.raw.signal15),
+  Track("Мягкий свет","Мягкая цитра",R.raw.track16,R.raw.signal16),
+  Track("Облака над Юньнанем","Флейтовая атмосфера",R.raw.track17,R.raw.signal17),
+  Track("Дыхание природы","Дождь и струны",R.raw.track18,R.raw.signal18),
+  Track("Чай под луной","Медитативные тона",R.raw.track19,R.raw.signal19)
  )
 }
 
-data class Playing(val title:String="",val playing:Boolean=false,val volume:Float=.6f,val error:String="")
+data class Playing(val title:String="",val playing:Boolean=false,val volume:Float=.6f,val error:String="",val sleepUntil:Long=0)
 object MusicControl {
  val state=MutableStateFlow(Playing())
  var onTimerSignal:(()->Unit)?=null
@@ -53,6 +70,8 @@ class MusicService:Service(){
  private var looping=false
  private var resumeAfterFocus=false
  private var destroyed=false
+ private var sleepUntil=0L
+ private val sleepAction=Runnable{sleepUntil=0;stopSmooth()}
  override fun onBind(i:Intent?):IBinder?=null
  override fun onCreate(){
   super.onCreate()
@@ -88,7 +107,7 @@ class MusicService:Service(){
    .addAction(Notification.Action.Builder(R.drawable.ic_tea,if(playing)"Пауза" else "Продолжить",action(if(playing)"pause" else "resume")).build())
    .addAction(Notification.Action.Builder(R.drawable.ic_tea,if(queue.size>1)"Следующая" else "Стоп",action(if(queue.size>1)"next" else "stop")).build()).setOngoing(playing).build()
  }
- private fun publish(){if(destroyed)return;MusicControl.state.value=Playing(title,isPlaying(),volume);getSystemService(NotificationManager::class.java).notify(43,notification())}
+ private fun publish(){if(destroyed)return;MusicControl.state.value=Playing(title,isPlaying(),volume,sleepUntil=sleepUntil);getSystemService(NotificationManager::class.java).notify(43,notification())}
  private fun applyVolume(){runCatching{player?.setVolume(volume*gain,volume*gain)}}
  private fun fadeTo(target:Float,end:(()->Unit)?=null){
    fade?.cancel();fade=android.animation.ValueAnimator.ofFloat(gain,target).apply{
@@ -127,6 +146,7 @@ class MusicService:Service(){
    "pause"->pause()
    "stop"->stopSmooth()
    "next"->next()
+   "sleep"->{handler.removeCallbacks(sleepAction);val minutes=i.getFloatExtra("value",0f).toInt().coerceIn(0,120);sleepUntil=if(minutes>0)System.currentTimeMillis()+minutes*60000L else 0;if(minutes>0)handler.postDelayed(sleepAction,minutes*60000L);publish()}
    "volume"->{volume=i.getFloatExtra("value",.6f).coerceIn(0f,1f);applyVolume();publish()}
    "repeat"->{looping=i.getBooleanExtra("repeat",false);runCatching{player?.isLooping=looping&&queue.size<=1}}
   }

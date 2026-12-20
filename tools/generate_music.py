@@ -1,9 +1,13 @@
 """Original algorithmic instrumental music. No external recordings or samples."""
-import numpy as np, wave, subprocess, pathlib, tempfile
+import numpy as np, wave, subprocess, pathlib, tempfile, sys
 out=pathlib.Path(__file__).resolve().parents[1]/'app/src/main/res/raw'
 out.mkdir(parents=True,exist_ok=True)
 sr=22050
-for i in range(15):
+def write(a,name):
+    with tempfile.NamedTemporaryFile(suffix='.wav') as tmp:
+        with wave.open(tmp.name,'wb') as w:w.setparams((1,2,sr,0,'NONE','not compressed'));w.writeframes((np.clip(a,-1,1)*32767).astype('<i2').tobytes())
+        subprocess.run(['ffmpeg','-loglevel','error','-y','-i',tmp.name,'-c:a','libvorbis','-q:a','3',str(out/(name+'.ogg'))],check=True)
+for i in range(int(sys.argv[1]) if len(sys.argv)>1 else 0,20):
     rng=np.random.default_rng(20261219+i)
     duration=36+2*(i%4)
     signal=np.zeros(sr*duration)
@@ -32,10 +36,6 @@ for i in range(15):
         noise=rng.normal(0,1,len(signal)); signal+=.035*np.convolve(noise,np.ones(10)/10,mode='same')
     echo=int(.31*sr);signal[echo:]+=signal[:-echo]*.19
     signal*=np.minimum(1,np.arange(len(signal))/sr/1.5)*np.minimum(1,np.arange(len(signal))[::-1]/sr/2)
-    def write(a,name):
-        with tempfile.NamedTemporaryFile(suffix='.wav') as tmp:
-            with wave.open(tmp.name,'wb') as w:w.setparams((1,2,sr,0,'NONE','not compressed'));w.writeframes((np.clip(a,-1,1)*32767).astype('<i2').tobytes())
-            subprocess.run(['ffmpeg','-loglevel','error','-y','-i',tmp.name,'-c:a','libvorbis','-q:a','3',str(out/(name+'.ogg'))],check=True)
     write(signal,'track%02d'%i)
     s=np.zeros(sr*3)
     for k,m in enumerate([root+12,root+16,root+19]):
@@ -43,3 +43,9 @@ for i in range(15):
         v=.15*np.sin(2*np.pi*f*t)*np.minimum(1,t/.025)*np.exp(-t*2.7)
         start=int(k*.36*sr);s[start:start+len(v)]+=v
     write(s,'signal%02d'%i)
+# Two additional original chimes; deterministic, no external samples.
+for name,length,base in [('short_chime',.8,784),('bell_chime',2.4,523.25)]:
+    t=np.arange(int(sr*length))/sr
+    a=sum(.16/(i+1)*np.sin(2*np.pi*base*k*t)*np.exp(-t*(2+i)) for i,k in enumerate([1,2.01,2.83,4.11]))
+    a*=np.minimum(1,t/.009)*np.minimum(1,(length-t)/.12)
+    write(a,name)

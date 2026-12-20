@@ -9,17 +9,27 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import kotlin.math.ceil
 
-data class ClockState(val recipe:Recipe?,val index:Int,val remaining:Long,val deadline:Long,val started:Long,val completed:Int,val finished:Boolean) {
+data class ClockState(val recipe:Recipe?,val index:Int,val remaining:Long,val deadline:Long,val started:Long,val completed:Int,val finished:Boolean,val prepared:Boolean=true,val paused:Boolean=false,val finishedAt:Long=0,val rated:Boolean=false) {
     val running get()=deadline>0
+    fun phase(now:Long): CeremonyPhase=when {
+        finished && finishedAt>0 && now-finishedAt in 0..2199 -> CeremonyPhase.POURING
+        finished -> CeremonyPhase.COMPLETED
+        running -> CeremonyPhase.BREWING
+        paused -> CeremonyPhase.PAUSED
+        !prepared -> CeremonyPhase.PREPARING
+        else -> CeremonyPhase.IDLE
+    }
+    fun complete(now:Long):ClockState=if(!running||left(now)>0)this else copy(remaining=0,deadline=0,finished=true,completed=completed+1,finishedAt=deadline,paused=false,rated=false)
     fun left(now:Long=System.currentTimeMillis())=if(running)(deadline-now).coerceAtLeast(0) else remaining
 }
+enum class CeremonyPhase { IDLE, PREPARING, BREWING, PAUSED, POURING, COMPLETED }
 object TeaClock {
     private fun prefs(c:Context)=c.getSharedPreferences("clock",0)
     fun read(c:Context):ClockState {
-        val p=prefs(c);return ClockState(runCatching{Recipe.read(p.getString("recipe","")!!)}.getOrNull(),p.getInt("index",0),p.getLong("remaining",0),p.getLong("deadline",0),p.getLong("started",0),p.getInt("completed",0),p.getBoolean("finished",false))
+        val p=prefs(c);return ClockState(runCatching{Recipe.read(p.getString("recipe","")!!)}.getOrNull(),p.getInt("index",0),p.getLong("remaining",0),p.getLong("deadline",0),p.getLong("started",0),p.getInt("completed",0),p.getBoolean("finished",false),p.getBoolean("prepared",true),p.getBoolean("paused",false),p.getLong("finishedAt",0),p.getBoolean("rated",false))
     }
     private fun save(c:Context,s:ClockState){
-        prefs(c).edit().putString("recipe",s.recipe?.json()?.toString()).putInt("index",s.index).putLong("remaining",s.remaining).putLong("deadline",s.deadline).putLong("started",s.started).putInt("completed",s.completed).putBoolean("finished",s.finished).commit()
+        prefs(c).edit().putString("recipe",s.recipe?.json()?.toString()).putInt("index",s.index).putLong("remaining",s.remaining).putLong("deadline",s.deadline).putLong("started",s.started).putInt("completed",s.completed).putBoolean("finished",s.finished).putBoolean("prepared",s.prepared).putBoolean("paused",s.paused).putLong("finishedAt",s.finishedAt).putBoolean("rated",s.rated).commit()
     }
     private fun pi(c:Context)=PendingIntent.getBroadcast(c,42,Intent(c,TimerReceiver::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     fun exact(c:Context)=Build.VERSION.SDK_INT<31||c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
@@ -32,28 +42,31 @@ object TeaClock {
         catch(_:SecurityException){a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi(c))}
     }
     fun restore(c:Context){val s=read(c);if(s.running&&!finishIfDue(c))schedule(c,s)}
-    fun begin(c:Context,r:Recipe){cancel(c);save(c,ClockState(r,0,r.times.first()*1000L,0,System.currentTimeMillis(),0,false))}
-    fun start(c:Context){ val s=read(c);if(s.recipe==null||s.running)return;val n=s.copy(deadline=System.currentTimeMillis()+s.remaining.coerceAtLeast(1000),finished=false);save(c,n);schedule(c,n)}
-    fun pause(c:Context){val s=read(c);if(!s.running)return;cancel(c);save(c,s.copy(remaining=s.left(),deadline=0))}
-    fun reset(c:Context){val s=read(c);val r=s.recipe?:return;cancel(c);save(c,s.copy(remaining=r.times[s.index]*1000L,deadline=0,finished=false))}
-    fun adjust(c:Context,delta:Int){val s=read(c); val r=s.recipe?:return;val rem=(s.left()+delta*1000L).coerceIn(1000,3600000);val n=s.copy(recipe=r.copy(times=r.times.mapIndexed{ i,v->if(i==s.index)(v+delta).coerceIn(1,3600) else v}),remaining=rem,deadline=if(s.running)System.currentTimeMillis()+rem else 0,finished=false);save(c,n);schedule(c,n)}
-    fun feedback(c:Context,value:Int){val s=read(c);s.recipe?.let{save(c,s.copy(recipe=Brew.adapt(it,s.index,value)))}}
-    fun next(c:Context):Boolean{val s=read(c);val r=s.recipe?:return false;if(s.index>=r.times.lastIndex)return false;cancel(c);val i=s.index+1;save(c,s.copy(index=i,remaining=r.times[i]*1000L,deadline=0,finished=false));return true}
+    fun begin(c:Context,r:Recipe){cancel(c);save(c,ClockState(r,0,r.times.first()*1000L,0,System.currentTimeMillis(),0,false,prepared=false))}
+    fun prepare(c:Context){val s=read(c);if(s.recipe!=null&&!s.running)save(c,s.copy(prepared=true))}
+    fun start(c:Context){ val s=read(c);if(s.recipe==null||s.running||s.finished||!s.prepared)return;val n=s.copy(deadline=System.currentTimeMillis()+s.remaining.coerceAtLeast(1000),finished=false,paused=false,finishedAt=0);save(c,n);schedule(c,n)}
+    fun pause(c:Context){val s=read(c);if(!s.running||finishIfDue(c))return;cancel(c);save(c,s.copy(remaining=s.left(),deadline=0,paused=true))}
+    fun reset(c:Context){val s=read(c);val r=s.recipe?:return;if(s.finished)return;cancel(c);save(c,s.copy(remaining=r.times[s.index]*1000L,deadline=0,finished=false,paused=false,finishedAt=0))}
+    fun adjust(c:Context,delta:Int){val s=read(c); val r=s.recipe?:return;if(s.finished||finishIfDue(c))return;val rem=(s.left()+delta*1000L).coerceIn(1000,3600000);val n=s.copy(recipe=r.copy(times=r.times.mapIndexed{ i,v->if(i==s.index)(v+delta).coerceIn(1,3600) else v}),remaining=rem,deadline=if(s.running)System.currentTimeMillis()+rem else 0,finished=false);save(c,n);schedule(c,n)}
+    fun feedback(c:Context,value:Int){val s=read(c);if(!s.finished||s.rated)return;s.recipe?.let{save(c,s.copy(recipe=Brew.adapt(it,s.index,value),rated=true))}}
+    fun next(c:Context):Boolean{val s=read(c);val r=s.recipe?:return false;if(s.index>=r.times.lastIndex||s.running)return false;cancel(c);val i=s.index+1;save(c,s.copy(index=i,remaining=r.times[i]*1000L,deadline=0,finished=false,prepared=true,paused=false,finishedAt=0,rated=false));return true}
     @Synchronized fun finishIfDue(c:Context):Boolean {
         val s=read(c);if(!s.running||s.left()>0)return false
-        cancel(c);save(c,s.copy(remaining=0,deadline=0,finished=true,completed=maxOf(s.completed,s.index+1)))
+        cancel(c);save(c,s.complete(System.currentTimeMillis()))
         notify(c,s);return true
     }
+    fun end(c:Context){finishIfDue(c);val s=read(c);cancel(c);save(c,s.copy(remaining=s.left(),deadline=0,paused=false))}
     fun stop(c:Context){cancel(c);prefs(c).edit().clear().commit()}
     private fun notify(c:Context,s:ClockState){
         if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
-        val p=c.getSharedPreferences("settings",0); val sound=p.getBoolean("signal",true);val vibrate=p.getBoolean("vibrate",true)
-        val ids=TrackLibrary.tracks;val idx=if(p.getBoolean("random",false))ids.indices.random() else p.getInt("track",0).coerceIn(ids.indices)
-        val channelId="tea_finish_${sound}_${vibrate}_${if(sound)idx else 0}"
+        val p=c.getSharedPreferences("settings",0); val mode=p.getString("signalMode","Мелодия")?:"Мелодия";val sound=p.getBoolean("signal",true)&&mode !in listOf("Только вибрация","Тишина");val vibrate=p.getBoolean("vibrate",true)&&mode!="Тишина"
+        val ids=TrackLibrary.tracks;val idx=if(mode=="Случайный"||p.getBoolean("random",false))ids.indices.random() else p.getInt("track",0).coerceIn(ids.indices)
+        val signalId=when(mode){"Короткий"->R.raw.short_chime;"Колокольчик"->R.raw.bell_chime;else->ids[idx].signal}
+        val channelId=if(mode=="Мелодия")"tea_finish_${sound}_${vibrate}_${if(sound)idx else 0}" else "tea_finish_${sound}_${vibrate}_${mode.hashCode()}_${if(sound)idx else 0}"
         val n=c.getSystemService(NotificationManager::class.java)
-        val ch=NotificationChannel(channelId,"Чай готов · ${if(sound)ids[idx].title else "без звука"}",NotificationManager.IMPORTANCE_HIGH)
+        val ch=NotificationChannel(channelId,"Чай готов · ${if(sound)if(mode=="Мелодия"||mode=="Случайный")ids[idx].title else mode else "без звука"}",NotificationManager.IMPORTANCE_HIGH)
         ch.enableVibration(vibrate)
-        ch.setSound(if(sound)Uri.parse("android.resource://${c.packageName}/${ids[idx].signal}") else null,AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
+        ch.setSound(if(sound)Uri.parse("android.resource://${c.packageName}/${signalId}") else null,AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
         n.createNotificationChannel(ch);if(sound)MusicControl.onTimerSignal?.invoke()
         val open=PendingIntent.getActivity(c,1,Intent(c,MainActivity::class.java).putExtra("timer",true),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         n.notify(42,Notification.Builder(c,channelId).setSmallIcon(R.drawable.ic_tea).setContentTitle("Чай готов!").setContentText("Пролив ${s.index+1} завершён. Отделите настой от листьев, если необходимо.").setContentIntent(open).setAutoCancel(true).build())
