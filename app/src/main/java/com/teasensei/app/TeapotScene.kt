@@ -1,5 +1,6 @@
 package com.teasensei.app
 
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -7,73 +8,114 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import kotlin.math.*
 
-/** Original procedurally drawn ceramic vessel. No remote assets. */
+/** Three original PBR ceramic renders; only the moving layers, fluid and soft contact shadows are drawn each frame.
+ *  Coordinates come from the authoring camera (tools/render_ceramics.py). */
 @Composable
-fun TeapotScene(tea: Tea, phase: CeremonyPhase, finishedAt: Long, now: Long, motion: Boolean, modifier: Modifier=Modifier) {
-    val progress = if(phase==CeremonyPhase.POURING && motion) ((now-finishedAt)/2200f).coerceIn(0f,1f) else if(phase==CeremonyPhase.COMPLETED||phase==CeremonyPhase.POURING) 1f else 0f
-    val isPouring=phase==CeremonyPhase.POURING && motion
-    val lift = if(isPouring) (sin(PI*progress).toFloat()) else 0f
-    val tilt = if(isPouring) (sin(PI*progress).pow(0.65).toFloat()) else 0f
-    val angle=tilt*24f
-    val liquid = when(tea.category) {
-        "Пуэр" -> if(tea.name.contains("Шу",true)||tea.name.contains("Гун Тин",true)||tea.name.contains("выдержанный шу",true)) Color(0xFF74381C) else Color(0xFFCCA04D)
-        "Улун" -> if(tea.roast.contains("сильн",true)||tea.name.contains("Да Хун Пао")) Color(0xFFB36B28) else Color(0xFFC9A659)
-        "Красный" -> Color(0xFFB95C2C)
-        "Зелёный","Жёлтый" -> Color(0xFFC9BC70)
-        "Тёмный","Концентрат" -> Color(0xFF783F24)
-        else -> Color(0xFFD8AE63)
+fun TeapotScene(tea:Tea,phase:CeremonyPhase,finishedAt:Long,now:Long,motion:Boolean,modifier:Modifier=Modifier) {
+    val context=LocalContext.current
+    val body=ImageBitmap.imageResource(R.drawable.clay_body)
+    val lid=ImageBitmap.imageResource(R.drawable.clay_lid)
+    val cup=ImageBitmap.imageResource(R.drawable.ivory_cup)
+    val frame=remember{mutableLongStateOf(now)}
+    // Frame state is read inside Canvas, not by the surrounding screen. No frame work outside STARTED.
+    LaunchedEffect(phase,finishedAt,motion) {
+        frame.longValue=System.currentTimeMillis()
+        if(!motion||phase==CeremonyPhase.PAUSED||phase==CeremonyPhase.PREPARING)return@LaunchedEffect
+        val activity=context as? ComponentActivity ?: return@LaunchedEffect
+        activity.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            while(true){
+                withFrameNanos{frame.longValue=System.currentTimeMillis()}
+                // Idle/completed steam is deliberately low frequency.
+                if(phase!=CeremonyPhase.POURING)delay(if(phase==CeremonyPhase.BREWING)18 else 50)
+            }
+        }
     }
-    Canvas(modifier.semantics{contentDescription=if(phase==CeremonyPhase.COMPLETED||phase==CeremonyPhase.POURING)"Глиняный чайник и пиала с настоем" else "Коричневый глиняный чайник и пиала"}) {
-        val scale=min(size.width/360f,size.height/190f)
-        withTransform({translate((size.width-360f*scale)/2,(size.height-190f*scale)/2);scale(scale,scale,pivot=Offset.Zero)}){
-            val clay=Color(0xFF8B5A3C);val gold=Color(0xFFDEAD7D);val shadow=Color(0xFF482820)
-            val center=Offset(141f,109f)
-            drawOval(Brush.radialGradient(listOf(Color.Black.copy(alpha=.35f),Color.Transparent),Offset(171f,163f),143f),Offset(26f,150f),Size(290f,25f))
-            // The handle, wheel-shaped body, spout and lid move as one rigid object.
-            withTransform({translate(20f*lift,-12f*lift);rotate(angle,center)}){
-                val handle=Path().apply{moveTo(91f,86f);cubicTo(32f,48f,20f,112f,70f,131f);lineTo(92f,125f)}
-                drawPath(handle,shadow,style=Stroke(16f,cap=StrokeCap.Round))
-                drawPath(handle,Brush.linearGradient(listOf(gold,clay,shadow),Offset(35f,65f),Offset(80f,132f)),style=Stroke(11f,cap=StrokeCap.Round))
-                val spout=Path().apply{moveTo(188f,94f);cubicTo(218f,89f,226f,66f,241f,64f);lineTo(253f,67f);lineTo(248f,79f);cubicTo(228f,82f,231f,123f,199f,124f);close()}
-                drawPath(spout,Brush.linearGradient(listOf(gold,clay,shadow),Offset(218f,66f),Offset(218f,125f)))
-                drawOval(shadow,Offset(242f,65f),Size(12f,7f))
-                val pot=Path().apply{moveTo(91f,70f);cubicTo(70f,81f,66f,114f,82f,137f);cubicTo(104f,163f,178f,165f,199f,136f);cubicTo(217f,112f,206f,79f,182f,70f);cubicTo(156f,60f,116f,60f,91f,70f);close()}
-                drawPath(pot,Brush.radialGradient(listOf(Color(0xFFBF8961),clay,shadow),Offset(120f,85f),108f))
-                drawPath(pot,shadow.copy(alpha=.6f),style=Stroke(1.2f))
-                // Low-opacity deterministic clay speckling; clipped to the silhouette.
-                clipPath(pot){for(i in 0..280){val x=72f+(i*53%138);val y=62f+(i*79%100);drawCircle(if(i%2==0)Color(0xFFEDD3AF).copy(alpha=.10f)else shadow.copy(alpha=.15f),.45f+(i%3)*.22f,Offset(x,y))}}
-                drawOval(Brush.linearGradient(listOf(shadow,clay,shadow),Offset(0f,146f),Offset(0f,161f)),Offset(108f,149f),Size(70f,9f))
-                val lid=Path().apply{moveTo(92f,72f);cubicTo(104f,46f,167f,43f,188f,72f);quadraticTo(140f,84f,92f,72f);close()}
-                drawPath(lid,Brush.linearGradient(listOf(gold,clay,shadow),Offset(110f,46f),Offset(165f,78f)))
-                drawOval(shadow,Offset(91f,69f),Size(97f,8f))
-                drawOval(Brush.radialGradient(listOf(gold,clay,shadow),Offset(137f,44f),15f),Offset(130f,37f),Size(22f,18f))
-                if(motion && phase==CeremonyPhase.BREWING){
-                    val f=(now%4000L)/4000f
-                    for(i in 0..2){val q=(f+i*.32f)%1f;val x=137f+i*8f;val y=36f-q*43f;val steam=Path().apply{moveTo(x,y);cubicTo(x-12,y-8,x+13,y-17,x,y-25)}
-                        drawPath(steam,Color(0xFFDED8BE).copy(alpha=.3f*sin(PI*q).toFloat()),style=Stroke(2.4f,cap=StrokeCap.Round))}
+    val liquid=when(tea.category){
+        "Пуэр"->if(tea.name.contains("Шу",true)||tea.name.contains("Гун Тин",true))Color(0xFF723512)else Color(0xFFC68931)
+        "Улун"->if(tea.roast.contains("сильн",true)||tea.name.contains("Да Хун Пао"))Color(0xFFB05D1E)else Color(0xFFCA9B37)
+        "Красный"->Color(0xFFB35A27)
+        "Зелёный","Жёлтый"->Color(0xFFB7A44D)
+        "Тёмный","Концентрат"->Color(0xFF77371C)
+        else->Color(0xFFD4A65B)
+    }
+    val filled=phase==CeremonyPhase.COMPLETED||phase==CeremonyPhase.POURING
+    Canvas(modifier.semantics{contentDescription=if(filled)"Глиняный чайник и пиала с настоем" else "Глиняный чайник и пиала"}){
+        val timestamp=if(motion)frame.longValue else now
+        val p=if(filled)if(phase==CeremonyPhase.POURING&&motion)((timestamp-finishedAt)/POUR_DURATION_MS.toFloat()).coerceIn(0f,1f)else 1f else 0f
+        val pose=pourPose(p)
+        val lift=pose.lift;val angle=pose.tilt*22f
+        val dx=21f*lift;val dy=-17f*lift
+        val pivot=Offset(122.55f,119.27f)
+        val scale=min(size.width/360f,size.height/175f)
+        withTransform({translate((size.width-360f*scale)/2,(size.height-175f*scale)/2-24f*scale);scale(scale,scale,pivot=Offset.Zero)}){
+            // Soft contact shadows follow lift, not the artwork.
+            drawOval(Brush.radialGradient(listOf(Color.Black.copy(alpha=.28f*(1-lift*.45f)),Color.Transparent),Offset(122f+dx*.6f,163f),82f),Offset(30f+dx*.6f,151f),Size(184f,22f+lift*6f))
+            drawOval(Brush.radialGradient(listOf(Color.Black.copy(alpha=.22f),Color.Transparent),Offset(284f,162f),39f),Offset(242f,154f),Size(84f,16f))
+            fun DrawScope.layer(bitmap:ImageBitmap){drawImage(bitmap,dstOffset=IntOffset.Zero,dstSize=IntSize(360,220),filterQuality=FilterQuality.High)}
+            withTransform({translate(dx,dy);rotate(angle,pivot)}){
+                layer(body)
+                withTransform({translate(0f,-1.5f*lift);rotate(.8f*lift,Offset(122.55f,67.24f))}){layer(lid)}
+                if(motion && phase in listOf(CeremonyPhase.IDLE,CeremonyPhase.BREWING,CeremonyPhase.COMPLETED)){
+                    val strength=if(phase==CeremonyPhase.BREWING).24f else .10f
+                    val progress=(timestamp%5400L)/5400f
+                    for(i in 0..2){
+                        val f=(progress+i*.32f)%1f;val x=122f+i*8f+sin((f+i)*6.28f)*3;val y=62f-f*36f
+                        val path=Path().apply{moveTo(x,y);cubicTo(x-9,y-7,x+12,y-17,x+sin(f*5)*7,y-28)}
+                        val a=strength*sin(PI*f).toFloat().coerceAtLeast(0f)
+                        drawPath(path,Color(0xFFC8C2AD).copy(alpha=a*.35f),style=Stroke(5f,cap=StrokeCap.Round))
+                        drawPath(path,Color(0xFFDFD9CB).copy(alpha=a),style=Stroke(1.7f,cap=StrokeCap.Round))
+                    }
                 }
             }
-            // Bowl is static; visible interior fills only when liquid reaches it.
-            val bowl=Path().apply{moveTo(258f,125f);cubicTo(263f,150f,275f,163f,298f,163f);cubicTo(321f,163f,333f,150f,338f,125f);close()}
-            drawPath(bowl,Brush.linearGradient(listOf(Color(0xFFE9D9B6),Color(0xFFB99E7D),Color(0xFF765F4E)),Offset(271f,122f),Offset(321f,167f)))
-            drawOval(Color(0xFFBAA082),Offset(258f,115f),Size(80f,21f))
-            drawOval(Color(0xFF635643),Offset(263f,119f),Size(70f,13f))
-            val fill=((progress-.25f)/.54f).coerceIn(0f,1f)
-            if(fill>0)drawOval(Brush.linearGradient(listOf(liquid,liquid.copy(alpha=.85f)),Offset(294f,119f),Offset(315f,134f)),Offset(298f-34f*fill,125f-6f*fill),Size(68f*fill,12f*fill))
-            drawOval(Color(0xFFF0E1C6).copy(alpha=.9f),Offset(258f,115f),Size(80f,21f),style=Stroke(2f))
-            if(isPouring&&progress in .23f.. .81f){
+            layer(cup)
+            // Surface rises inside cup, accounting for the flared walls and shallow camera angle.
+            val fill=pose.fill
+            if(fill>0f){
+                val rx=18f+11f*fill;val ry=6f+3.1f*fill
+                val center=Offset(284.17f,146f-16.5f*fill)
+                val top=Offset(center.x-rx,center.y-ry);val sz=Size(rx*2,ry*2)
+                val opening=Path().apply{addOval(androidx.compose.ui.geometry.Rect(Offset(252f,115.5f),Size(64f,23.5f)))}
+                clipPath(opening){drawOval(Brush.verticalGradient(listOf(liquid.copy(alpha=.92f),liquid,Color(0xFF6D3E22).copy(alpha=.85f)),top.y,top.y+sz.height),top,sz)
+                val gleam=Path().apply{moveTo(center.x-rx*.71f,center.y-ry*.37f);quadraticTo(center.x,center.y-ry*.92f,center.x+rx*.51f,center.y-ry*.44f)}
+                drawPath(gleam,Color(0xFFFFDF9C).copy(alpha=.45f),style=Stroke(.8f,cap=StrokeCap.Round))
+                val clip=Path().apply{addOval(androidx.compose.ui.geometry.Rect(top,sz))}
+                if(motion && phase==CeremonyPhase.POURING)clipPath(clip){
+                    for(i in 0..2){
+                        val wave=(p*7f+i*.32f)%1f;val strength=pose.flow*(1-wave)
+                        if(strength>.01f)drawOval(Color(0xFFFFE6B1).copy(alpha=.4f*strength),Offset(center.x-rx*wave,center.y-ry*wave),Size(rx*2*wave,ry*2*wave),style=Stroke(.6f))
+                    }
+                }
+                }
+                if(motion&&phase==CeremonyPhase.COMPLETED){
+                    val f=(timestamp%4800L)/4800f;val x=284f+8*sin(f*6.28f);val y=center.y-12f-f*24f
+                    val steam=Path().apply{moveTo(x,y);cubicTo(x-7,y-8,x+9,y-17,x+1,y-22)}
+                    drawPath(steam,Color(0xFFDDD7CB).copy(alpha=.13f*sin(PI*f).toFloat()),style=Stroke(2.2f,cap=StrokeCap.Round))
+                }
+            }
+            if(motion&&phase==CeremonyPhase.POURING){
                 val rad=angle*PI/180
-                val dx=249f-center.x;val dy=72f-center.y
-                val x=center.x+(dx*cos(rad)-dy*sin(rad)).toFloat()+20f*lift
-                val y=center.y+(dx*sin(rad)+dy*cos(rad)).toFloat()-12f*lift
-                val stream=Path().apply{moveTo(x,y);quadraticTo(x+12f,y+14f,298f,125f)}
-                val width=(min((progress-.23f)/.09f,(.81f-progress)/.09f).coerceIn(0f,1f))*4.8f
-                drawPath(stream,liquid,style=Stroke(width,cap=StrokeCap.Round))
-                drawPath(stream,Color(0xFFF3C47C).copy(alpha=.45f),style=Stroke(width*.34f,cap=StrokeCap.Round))
+                val x0=238.98f-pivot.x;val y0=78.64f-pivot.y
+                val x=pivot.x+(x0*cos(rad)-y0*sin(rad)).toFloat()+dx
+                val y=pivot.y+(x0*sin(rad)+y0*cos(rad)).toFloat()+dy
+                val end=Offset(284.17f,min(137.8f,146f-16.5f*fill))
+                if(pose.flow>.005f){
+                    val path=Path().apply{moveTo(x,y);cubicTo(x+7f,y+4f,end.x-9f,end.y-16f,end.x,end.y)}
+                    val width=3.5f*pose.flow
+                    drawPath(path,liquid.copy(alpha=.88f),style=Stroke(width,cap=StrokeCap.Round))
+                    drawPath(path,Color(0xFFF2C986).copy(alpha=.55f),style=Stroke(width*.27f,cap=StrokeCap.Round))
+                }
+                if(pose.tear>=0f){val t=pose.tear;val drop=Offset(x+(end.x-x)*t,y+(end.y-y)*t*t);drawOval(liquid.copy(alpha=(1-t*.2f)),Offset(drop.x-1.0f,drop.y-1.7f),Size(2f,3.4f))}
             }
         }
     }

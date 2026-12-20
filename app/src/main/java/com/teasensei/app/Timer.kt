@@ -12,7 +12,7 @@ import kotlin.math.ceil
 data class ClockState(val recipe:Recipe?,val index:Int,val remaining:Long,val deadline:Long,val started:Long,val completed:Int,val finished:Boolean,val prepared:Boolean=true,val paused:Boolean=false,val finishedAt:Long=0,val rated:Boolean=false) {
     val running get()=deadline>0
     fun phase(now:Long): CeremonyPhase=when {
-        finished && finishedAt>0 && now-finishedAt in 0..2199 -> CeremonyPhase.POURING
+        finished && finishedAt>0 && now-finishedAt in 0 until POUR_DURATION_MS -> CeremonyPhase.POURING
         finished -> CeremonyPhase.COMPLETED
         running -> CeremonyPhase.BREWING
         paused -> CeremonyPhase.PAUSED

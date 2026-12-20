@@ -46,7 +46,7 @@ object TrackLibrary {
  )
 }
 
-data class Playing(val title:String="",val playing:Boolean=false,val volume:Float=.6f,val error:String="",val sleepUntil:Long=0)
+data class Playing(val title:String="",val playing:Boolean=false,val volume:Float=.6f,val error:String="",val sleepUntil:Long=0,val position:Long=0,val duration:Long=0)
 object MusicControl {
  val state=MutableStateFlow(Playing())
  var onTimerSignal:(()->Unit)?=null
@@ -94,7 +94,10 @@ class MusicService:Service(){
       override fun onSkipToNext(){next()}
     });isActive=true
   }
+  handler.post(progressTick)
  }
+ private val progressTick=object:Runnable{override fun run(){if(destroyed)return;if(isPlaying())MusicControl.state.value=stateSnapshot();handler.postDelayed(this,if(isPlaying())500 else 1200)}}
+ private fun stateSnapshot():Playing=Playing(title,isPlaying(),volume,sleepUntil=sleepUntil,position=runCatching{player?.currentPosition?.toLong()?:0L}.getOrDefault(0L),duration=runCatching{player?.duration?.toLong()?:0L}.getOrDefault(0L).coerceAtLeast(0))
  private fun isPlaying()=runCatching{player?.isPlaying==true}.getOrDefault(false)
  private fun action(a:String)=PendingIntent.getService(this,a.hashCode(),Intent(this,MusicService::class.java).setAction(a),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
  private fun notification():Notification {
@@ -107,7 +110,7 @@ class MusicService:Service(){
    .addAction(Notification.Action.Builder(R.drawable.ic_tea,if(playing)"Пауза" else "Продолжить",action(if(playing)"pause" else "resume")).build())
    .addAction(Notification.Action.Builder(R.drawable.ic_tea,if(queue.size>1)"Следующая" else "Стоп",action(if(queue.size>1)"next" else "stop")).build()).setOngoing(playing).build()
  }
- private fun publish(){if(destroyed)return;MusicControl.state.value=Playing(title,isPlaying(),volume,sleepUntil=sleepUntil);getSystemService(NotificationManager::class.java).notify(43,notification())}
+ private fun publish(){if(destroyed)return;MusicControl.state.value=stateSnapshot();getSystemService(NotificationManager::class.java).notify(43,notification())}
  private fun applyVolume(){runCatching{player?.setVolume(volume*gain,volume*gain)}}
  private fun fadeTo(target:Float,end:(()->Unit)?=null){
    fade?.cancel();fade=android.animation.ValueAnimator.ofFloat(gain,target).apply{
