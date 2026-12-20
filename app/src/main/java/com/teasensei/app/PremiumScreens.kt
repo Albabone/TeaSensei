@@ -47,32 +47,6 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.*
 
-@Composable internal fun PremiumHome(teas:List<Tea>,entries:List<Entry>,last:Recipe?,day:Tea,recommendation:Tea,active:Boolean,open:(String)->Unit,choose:(Tea)->Unit,resume:()->Unit,newSession:()->Unit,repeatLast:()->Unit){
-    val palette=MaterialTheme.colorScheme
-    val illustrative=last?.let{teas.getOrNull(it.teaId)}?:day
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("TeaSensei",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f),color=palette.onSurfaceVariant);IconButton(onClick={open("Настройки")}){Icon(Icons.Filled.Settings,"Настройки")}}
-    Text("Время для чая.",style=MaterialTheme.typography.displayLarge,modifier=Modifier.fillMaxWidth(.98f))
-    Image(painterResource(R.drawable.zen_hero),"Пиала янтарного чая и чайные листья",contentScale=ContentScale.Crop,modifier=Modifier.fillMaxWidth().aspectRatio(1.38f).clip(RoundedCornerShape(10.dp)))
-    PrimaryAction(if(active)"Продолжить церемонию" else "Начать чаепитие",if(active)resume else newSession)
-    if(active)TextButton(onClick=newSession,modifier=Modifier.fillMaxWidth()){Text("Новое чаепитие")}
-    if(last!=null){
-        TeaLink("Последний рецепт",illustrative.name+" · "+last.grams+" г / "+last.water+" мл",onClick=repeatLast)
-        TeaDivider()
-    }
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-        Column(Modifier.weight(1f).clickable{choose(day)}.padding(vertical=8.dp)){
-            Text("Чай дня",style=MaterialTheme.typography.labelMedium,color=palette.onSurfaceVariant)
-            Text(day.name,style=MaterialTheme.typography.headlineSmall)
-        }
-        IconButton(onClick={open("Музыка")}){Icon(Icons.Filled.PlayArrow,"Музыкальная комната")}
-    }
-    TeaDivider()
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-        TextButton(onClick={open("Коллекция")},modifier=Modifier.weight(1f)){Text("Коллекция")}
-        TextButton(onClick={open("Подбор")},modifier=Modifier.weight(1f)){Text("Подобрать чай")}
-    }
-    TextButton(onClick={open("Дневник")},modifier=Modifier.fillMaxWidth()){Text("История чаепитий")}
-}
 /** Original botanical illustrations: distinct tea-family leaves, veins, roasts and compressed cake. */
 @Composable internal fun BotanicalArt(category:String,modifier:Modifier=Modifier){
     val (bg,leaf)=when(category){

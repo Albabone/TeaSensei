@@ -86,19 +86,20 @@ internal val TeaTypography=Typography(
 }
 @Composable internal fun TeaDivider(){HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant,thickness=.7.dp)}
 @Composable internal fun PremiumNav(page:String,onNavigate:(String)->Unit){
-    val items=listOf(Triple("Главная","Домой",Icons.Filled.Home),Triple("Каталог","Чаи",Icons.Filled.List),Triple("Заваривание","Заварить",Icons.Filled.PlayArrow),Triple("Профиль","Профиль",Icons.Filled.Person))
+    val items=listOf(Triple("Главная","Домой",Icons.Filled.Home),Triple("Каталог","Чай",Icons.Filled.List),Triple("Заваривание","Заварить",Icons.Filled.PlayArrow),Triple("Профиль","Профиль",Icons.Filled.Person))
     val active=when(page){"Главная"->"Главная";"Каталог","О чае"->"Каталог";"Заваривание"->"Заваривание";else->"Профиль"}
-    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=16.dp,vertical=8.dp),contentAlignment=Alignment.Center){
-        Surface(Modifier.widthIn(max=530.dp).fillMaxWidth(),color=MaterialTheme.colorScheme.surface.copy(alpha=.96f),shape=RoundedCornerShape(30.dp),shadowElevation=3.dp,
-            border=BorderStroke(.7.dp,MaterialTheme.colorScheme.outlineVariant)){
-            Row(Modifier.padding(6.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+    val palette=MaterialTheme.colorScheme
+    val light=palette.background==Ivory
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=16.dp,vertical=5.dp),contentAlignment=Alignment.Center){
+        Surface(Modifier.widthIn(max=530.dp).fillMaxWidth(),color=if(light)Color(0xFFFFFCF7).copy(alpha=.94f) else palette.surface.copy(alpha=.94f),shape=RoundedCornerShape(27.dp),shadowElevation=3.dp){
+            Row(Modifier.padding(5.dp),horizontalArrangement=Arrangement.spacedBy(3.dp)){
                 items.forEach{(route,label,icon)->
                     val selected=active==route
-                    val elevation by animateDpAsState(if(selected)2.dp else 0.dp,spring(),label="nav")
-                    Surface(selected=selected,modifier=Modifier.weight(1f),shape=RoundedCornerShape(24.dp),color=if(selected)MaterialTheme.colorScheme.primaryContainer else Color.Transparent,tonalElevation=elevation,onClick={onNavigate(route)}){
-                        Column(Modifier.padding(horizontal=2.dp,vertical=8.dp).heightIn(min=47.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
-                            Icon(icon,null,tint=if(selected)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.size(22.dp))
-                            Text(label,fontFamily=ZenSans,fontSize=12.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis,color=if(selected)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Surface(selected=selected,modifier=Modifier.weight(1f),shape=RoundedCornerShape(22.dp),
+                        color=if(selected)palette.primaryContainer else Color.Transparent,onClick={onNavigate(route)}){
+                        Column(Modifier.heightIn(min=49.dp).padding(horizontal=2.dp,vertical=7.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
+                            Icon(icon,null,tint=if(selected)palette.onPrimaryContainer else palette.onSurfaceVariant,modifier=Modifier.size(21.dp))
+                            Text(label,fontFamily=ZenSans,fontSize=12.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,maxLines=2,overflow=TextOverflow.Ellipsis,color=if(selected)palette.onPrimaryContainer else palette.onSurfaceVariant)
                         }
                     }
                 }

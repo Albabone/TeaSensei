@@ -115,7 +115,12 @@ class MainActivity:ComponentActivity(){
         if(page in listOf("Главная","Каталог","Профиль")||page=="Заваривание"&&step==0)PremiumNav(page){dest->navigate(dest)}
       }){inner->
         Box(Modifier.fillMaxSize().then(if(page=="Таймер"&&theme!="AMOLED"&&!inNight)Modifier.background(Brush.verticalGradient(listOf(Color(0xFF131C35),Color(0xFF302C53),Color(0xFF473951)))) else Modifier).padding(inner),contentAlignment=Alignment.TopCenter){
-            if(page=="Каталог"){
+            if(page=="Главная"){
+                val list=vm.teas.filter{it.category!="Концентрат"}
+                val day=list[Math.floorMod(LocalDate.now().toEpochDay().toInt(),list.size)]
+                val last=runCatching{Recipe.read(p.getString("last","")!!)}.getOrNull()
+                LivingEditorialHome(vm.teas,last,day,clock.recipe!=null,::navigate,::choose,{page="Таймер"},{step=0;night=false;navigate("Заваривание")},{if(last!=null){update(last);step=2;backPage="Главная";page="Заваривание";night=false}})
+            }else if(page=="Каталог"){
                 Box(Modifier.widthIn(max=620.dp).fillMaxHeight()){
                     PremiumCatalog(vm.teas,entries,onDetail={selected=it.id;backPage="Каталог";page="О чае"},onFavorite={t->val e=entries.firstOrNull{it.kind=="favorite"&&it.title==t.name};if(e==null)vm.save("favorite",t.name,JSONObject().put("tea",t.id))else vm.delete(e)})
                 }
@@ -125,13 +130,6 @@ class MainActivity:ComponentActivity(){
                 Column(Modifier.widthIn(max=620.dp).fillMaxSize().verticalScroll(scroll).padding(horizontal=24.dp,vertical=if(page=="Таймер")8.dp else 12.dp),verticalArrangement=Arrangement.spacedBy(if(page=="Таймер")12.dp else 19.dp)){
                     if(page !in listOf("Главная","Таймер","Профиль"))Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){IconButton(onClick=::goBack){Icon(Icons.Filled.KeyboardArrowLeft,"Назад")};if(page!="Заваривание"&&page!="О чае")Text(page,style=MaterialTheme.typography.headlineMedium,modifier=Modifier.weight(1f))}
                     when(page){
-                        "Главная"->{
-                            val list=vm.teas.filter{it.category!="Концентрат"}
-                            val day=list[Math.floorMod(LocalDate.now().toEpochDay().toInt(),list.size)]
-                            val rec=recommend(vm.teas,p.getString("taste","древесный")!!,p.getString("body","Любой")!!,p.getString("roast","Любая")!!,entries,p.getString("liked","")!!,p.getString("bitterness","Любая")!!,p.getString("method","Проливы")!!).first()
-                            val last=runCatching{Recipe.read(p.getString("last","")!!)}.getOrNull()
-                            PremiumHome(vm.teas,entries,last,day,rec,clock.recipe!=null,::navigate,::choose,{page="Таймер"},{step=0;night=false;navigate("Заваривание")},{if(last!=null){update(last);step=2;backPage="Главная";page="Заваривание";night=false}})
-                        }
                         "О чае"->{
                             val t=vm.teas[selected]
                             Text(t.name,style=MaterialTheme.typography.displayMedium)
@@ -297,7 +295,7 @@ private fun recommend(teas:List<Tea>,taste:String,body:String,roast:String,entri
                 "Звуки и уведомления"->{Row(verticalAlignment=Alignment.CenterVertically){Text("Звуковой сигнал",Modifier.weight(1f));Switch(sound,{sound=it;p.edit().putBoolean("signal",it).apply()})};Row(verticalAlignment=Alignment.CenterVertically){Text("Вибрация",Modifier.weight(1f));Switch(vib,{vib=it;p.edit().putBoolean("vibrate",it).apply()})};Picker("Тип сигнала",signalMode,listOf("Мелодия","Короткий","Колокольчик","Случайный","Только вибрация","Тишина"),{it}){signalMode=it;p.edit().putString("signalMode",it).apply()};TeaLink("Системные уведомления"){c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,c.packageName))};if(Build.VERSION.SDK_INT>=31)TeaLink("Точные будильники"){runCatching{c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:${c.packageName}")))}};Muted("Громкость уведомлений регулируется Android. Режим «Не беспокоить» соблюдается.")}
                 "Чайная ночь"->{listOf(Triple("effects","Анимация чайника",true),Triple("reducedMotion","Минимум движения",false),Triple("fullNight","Полноэкранный режим",true),Triple("dimNight","Приглушённая яркость",false)).forEach{(key,label,default)->var enabled by remember{mutableStateOf(p.getBoolean(key,default))};Row(verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(enabled,{enabled=it;p.edit().putBoolean(key,it).apply()})}};Muted("Системное уменьшение анимаций учитывается автоматически.")}
                 "Резервная копия"->{PrimaryAction("Экспорт JSON",{export.launch("TeaSensei-backup.json")});OutlinedButton(onClick={import.launch(arrayOf("application/json","text/plain"))},modifier=Modifier.fillMaxWidth()){Text("Импорт JSON (объединить)")};Muted("Фото и аудио не копируются внутрь JSON; их потребуется выбрать снова на другом устройстве.");if(msg.isNotBlank())Text(msg)}
-                else->{Text("TeaSensei 1.3.0 · Zen Editorial",style=MaterialTheme.typography.headlineSmall);Muted("Офлайн · без рекламы");Text("Вкусы и параметры заваривания — ориентиры. Чай содержит кофеин, его содержание зависит от партии и способа приготовления.");Muted("20 оригинальных композиций · CC0 1.0. Шрифты Noto Serif Display и Noto Sans · SIL OFL 1.1. Чайник — оригинальный 3D-рендер. Пиалы — оригинальные фотореалистичные ИИ-иллюстрации.")}
+                else->{Text("TeaSensei 1.4.0 · Living Editorial",style=MaterialTheme.typography.headlineSmall);Muted("Офлайн · без рекламы");Text("Вкусы и параметры заваривания — ориентиры. Чай содержит кофеин, его содержание зависит от партии и способа приготовления.");Muted("20 оригинальных композиций · CC0 1.0. Шрифты Noto Serif Display и Noto Sans · SIL OFL 1.1. Чайник — оригинальный 3D-рендер. Пиалы — оригинальные фотореалистичные ИИ-иллюстрации.")}
             }
         }
         TeaDivider()
