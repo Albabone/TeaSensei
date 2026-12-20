@@ -54,8 +54,8 @@ fun TeapotScene(tea:Tea,phase:CeremonyPhase,finishedAt:Long,now:Long,motion:Bool
         val timestamp=if(motion)frame.longValue else now
         val p=if(filled)if(phase==CeremonyPhase.POURING&&motion)((timestamp-finishedAt)/POUR_DURATION_MS.toFloat()).coerceIn(0f,1f)else 1f else 0f
         val pose=pourPose(p)
-        val lift=pose.lift;val angle=pose.tilt*22f
-        val dx=21f*lift;val dy=-17f*lift
+        val lift=pose.lift;val angle=pose.tilt*24f
+        val dx=20f*lift;val dy=-19f*lift
         val pivot=Offset(122.55f,119.27f)
         val scale=min(size.width/360f,size.height/175f)
         withTransform({translate((size.width-360f*scale)/2,(size.height-175f*scale)/2-24f*scale);scale(scale,scale,pivot=Offset.Zero)}){
@@ -65,7 +65,7 @@ fun TeapotScene(tea:Tea,phase:CeremonyPhase,finishedAt:Long,now:Long,motion:Bool
             fun DrawScope.layer(bitmap:ImageBitmap){drawImage(bitmap,dstOffset=IntOffset.Zero,dstSize=IntSize(360,220),filterQuality=FilterQuality.High)}
             withTransform({translate(dx,dy);rotate(angle,pivot)}){
                 layer(body)
-                withTransform({translate(0f,-1.5f*lift);rotate(.8f*lift,Offset(122.55f,67.24f))}){layer(lid)}
+                withTransform({translate(.6f*lift,-1.1f*lift);rotate(1.35f*lift,Offset(122.55f,67.24f))}){layer(lid)}
                 if(motion && phase in listOf(CeremonyPhase.IDLE,CeremonyPhase.BREWING,CeremonyPhase.COMPLETED)){
                     val strength=if(phase==CeremonyPhase.BREWING).24f else .10f
                     val progress=(timestamp%5400L)/5400f
@@ -110,12 +110,25 @@ fun TeapotScene(tea:Tea,phase:CeremonyPhase,finishedAt:Long,now:Long,motion:Bool
                 val y=pivot.y+(x0*sin(rad)+y0*cos(rad)).toFloat()+dy
                 val end=Offset(284.17f,min(137.8f,146f-16.5f*fill))
                 if(pose.flow>.005f){
-                    val path=Path().apply{moveTo(x,y);cubicTo(x+7f,y+4f,end.x-9f,end.y-16f,end.x,end.y)}
-                    val width=3.5f*pose.flow
-                    drawPath(path,liquid.copy(alpha=.88f),style=Stroke(width,cap=StrokeCap.Round))
-                    drawPath(path,Color(0xFFF2C986).copy(alpha=.55f),style=Stroke(width*.27f,cap=StrokeCap.Round))
+                    // Tapered projectile path: a small horizontal impulse, then gravity.
+                    val path=Path().apply{moveTo(x,y);quadraticTo((2*x+end.x)/3+3f,y-1f,end.x,end.y)}
+                    val width=2.8f*pose.flow
+                    drawPath(path,Color(0xFF5C311A).copy(alpha=.38f*pose.flow),style=Stroke(width+0.9f,cap=StrokeCap.Round))
+                    drawPath(path,liquid.copy(alpha=.93f),style=Stroke(width,cap=StrokeCap.Round))
+                    drawPath(path,Color(0xFFF7D89B).copy(alpha=.66f*pose.flow),style=Stroke(width*.25f,cap=StrokeCap.Round))
+                    // Quiet point ripple at the landing point, fading at the rim.
+                    val wave=((p*9f)%1f)
+                    drawOval(Color(0xFFFFE6B1).copy(alpha=.38f*pose.flow*(1-wave)),Offset(end.x-10*wave,end.y-3*wave),Size(20*wave,6*wave),style=Stroke(.55f))
                 }
-                if(pose.tear>=0f){val t=pose.tear;val drop=Offset(x+(end.x-x)*t,y+(end.y-y)*t*t);drawOval(liquid.copy(alpha=(1-t*.2f)),Offset(drop.x-1.0f,drop.y-1.7f),Size(2f,3.4f))}
+                if(pose.tear>=0f){
+                    val f=pose.tear
+                    val detached=pourPose(.80f);val a=detached.tilt*24*PI/180
+                    val sx=pivot.x+(x0*cos(a)-y0*sin(a)).toFloat()+20*detached.lift
+                    val sy=pivot.y+(x0*sin(a)+y0*cos(a)).toFloat()-19*detached.lift
+                    val drop=Offset(sx+(end.x-sx)*f,sy+(end.y-sy)*f*f)
+                    drawOval(liquid.copy(alpha=(1-f*.2f)),Offset(drop.x-.95f,drop.y-1.7f),Size(1.9f,3.4f))
+                    drawOval(Color(0xFFFFD79D).copy(alpha=.6f),Offset(drop.x-.6f,drop.y-1.25f),Size(.55f,1.3f))
+                }
             }
         }
     }

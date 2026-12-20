@@ -29,7 +29,7 @@ class TeaModel(app:Application):AndroidViewModel(app){
     fun delete(e:Entry)=viewModelScope.launch{dao.remove(e.id)}
     suspend fun export():String {
         val a=JSONArray(); dao.all().forEach{a.put(JSONObject().put("id",it.id).put("kind",it.kind).put("title",it.title).put("payload",it.payload).put("date",it.date))}
-        val settings=JSONObject(); listOf("theme","font","taste","body","roast","time","liked","vessel","method","signal","vibrate","track","repeat","random","nightKeep","themeMusic","effects","reducedMotion","fullNight","dimNight","bitterness","signalMode","last","nightMusic").forEach{ k->prefs.all[k]?.let{settings.put(k,it)} }
+        val settings=JSONObject(); listOf("theme","font","taste","body","roast","time","liked","vessel","method","signal","vibrate","track","repeat","random","nightKeep","themeMusic","effects","reducedMotion","fullNight","dimNight","bitterness","signalMode","last","nightMusic","timerStyle").forEach{ k->prefs.all[k]?.let{settings.put(k,it)} }
         return JSONObject().put("version",1).put("entries",a).put("settings",settings).toString(2)
     }
     suspend fun import(s:String){
@@ -39,7 +39,7 @@ class TeaModel(app:Application):AndroidViewModel(app){
         val rows=List(a.length()){ i->val o=a.getJSONObject(i);val kind=o.getString("kind");require(kind in allowed);val payload=o.getString("payload");val data=JSONObject(payload);if(kind=="recipe"||kind=="journal")Recipe.read(payload);if(kind=="audio")require(android.net.Uri.parse(data.optString("uri")).scheme=="content");Entry(o.getString("id"),kind,o.getString("title"),payload,o.getLong("date"))}
         dao.merge(rows)
         val settings=j.optJSONObject("settings")?:return
-        val e=prefs.edit(); listOf("theme","font","taste","body","roast","time","liked","vessel","method","themeMusic","bitterness","signalMode","last","nightMusic").forEach{if(settings.has(it)) e.putString(it,settings.getString(it))}
+        val e=prefs.edit(); listOf("theme","font","taste","body","roast","time","liked","vessel","method","themeMusic","bitterness","signalMode","last","nightMusic","timerStyle").forEach{if(settings.has(it)) e.putString(it,settings.getString(it))}
         listOf("signal","vibrate","repeat","random","nightKeep","effects","reducedMotion","fullNight","dimNight").forEach{if(settings.has(it))e.putBoolean(it,settings.getBoolean(it))}
         if(settings.has("track"))e.putInt("track",settings.getInt("track"));e.apply()
     }

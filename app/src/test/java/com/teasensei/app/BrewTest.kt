@@ -21,4 +21,6 @@ class BrewTest {
     @Test fun fluidDoesNotStartBeforeLift(){for(i in 0..29)assertEquals(0f,pourPose(i/100f).flow,.0001f);assertTrue(pourPose(.86f).tear in 0f..1f);assertEquals(0f,pourPose(.95f).flow,.0001f)}
     @Test fun fillMonotonicAndFinite(){var previous=0f;for(i in 0..1000){val a=pourPose(i/1000f);assertTrue(a.fill>=previous);assertTrue(listOf(a.lift,a.tilt,a.flow,a.fill).all{it.isFinite()&&it in 0f..1f});previous=a.fill}}
     @Test fun newPourWindowStillUsesDeadline(){val r=Brew.calculate(dhp,Method.GONGFU,120);val s=ClockState(r,0,1000,15000,0,0,false).complete(15000);assertEquals(CeremonyPhase.POURING,s.phase(15000+POUR_DURATION_MS-1));assertEquals(CeremonyPhase.COMPLETED,s.phase(15000+POUR_DURATION_MS));assertEquals(1,s.completed)}
+    @Test fun zenTimerFormatting(){assertEquals("00:15",timerText(15));assertEquals("01:00",timerText(60));assertEquals("60:00",timerText(3600));assertEquals("00:00",timerText(-1))}
+    @Test fun zenStylePersistenceFallback(){assertEquals(TimerStyle.GRADIENT,TimerStyle.from(null));assertEquals(TimerStyle.GRADIENT,TimerStyle.from("bad"));assertEquals(TimerStyle.IMMERSION,TimerStyle.from("IMMERSION"))}
 }

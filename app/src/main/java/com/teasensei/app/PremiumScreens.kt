@@ -29,6 +29,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -48,40 +50,29 @@ import kotlin.math.*
 @Composable internal fun PremiumHome(teas:List<Tea>,entries:List<Entry>,last:Recipe?,day:Tea,recommendation:Tea,active:Boolean,open:(String)->Unit,choose:(Tea)->Unit,resume:()->Unit,newSession:()->Unit,repeatLast:()->Unit){
     val palette=MaterialTheme.colorScheme
     val illustrative=last?.let{teas.getOrNull(it.teaId)}?:day
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Muted("Привет, любитель чая",Modifier.weight(1f));IconButton(onClick={open("Настройки")}){Icon(Icons.Filled.Settings,"Настройки")}}
-    Text("Время для чая.",style=MaterialTheme.typography.displayMedium)
-    Box(Modifier.fillMaxWidth().clip(TeaRound).background(Brush.verticalGradient(listOf(palette.primaryContainer.copy(alpha=.74f),palette.secondaryContainer.copy(alpha=.6f)))).height(220.dp),contentAlignment=Alignment.Center){
-        TeapotScene(illustrative,CeremonyPhase.IDLE,0,System.currentTimeMillis(),false,Modifier.fillMaxWidth().height(205.dp).padding(horizontal=10.dp))
-    }
-    PrimaryAction(if(active)"Продолжить церемонию" else "Начать чаепитие",if(active)resume else newSession,icon=Icons.Filled.PlayArrow)
-    if(active)TextButton(onClick=newSession,modifier=Modifier.alignForHome()){Text("Новое чаепитие")}
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("TeaSensei",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f),color=palette.onSurfaceVariant);IconButton(onClick={open("Настройки")}){Icon(Icons.Filled.Settings,"Настройки")}}
+    Text("Время для чая.",style=MaterialTheme.typography.displayLarge,modifier=Modifier.fillMaxWidth(.98f))
+    Image(painterResource(R.drawable.zen_hero),"Пиала янтарного чая и чайные листья",contentScale=ContentScale.Crop,modifier=Modifier.fillMaxWidth().aspectRatio(1.38f).clip(RoundedCornerShape(10.dp)))
+    PrimaryAction(if(active)"Продолжить церемонию" else "Начать чаепитие",if(active)resume else newSession)
+    if(active)TextButton(onClick=newSession,modifier=Modifier.fillMaxWidth()){Text("Новое чаепитие")}
     if(last!=null){
-        Row(Modifier.fillMaxWidth().clip(TeaSoft).clickable(onClick=repeatLast).padding(vertical=11.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
-            BotanicalArt(illustrative.category,Modifier.size(54.dp))
-            Column(Modifier.weight(1f)){Text("Последний рецепт",style=MaterialTheme.typography.labelMedium,color=palette.onSurfaceVariant);Text(illustrative.name,style=MaterialTheme.typography.titleMedium);Muted("${last.grams} г · ${last.water} мл · ${last.temp}°C")}
-            Icon(Icons.Filled.KeyboardArrowRight,null,tint=palette.onSurfaceVariant)
+        TeaLink("Последний рецепт",illustrative.name+" · "+last.grams+" г / "+last.water+" мл",onClick=repeatLast)
+        TeaDivider()
+    }
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+        Column(Modifier.weight(1f).clickable{choose(day)}.padding(vertical=8.dp)){
+            Text("Чай дня",style=MaterialTheme.typography.labelMedium,color=palette.onSurfaceVariant)
+            Text(day.name,style=MaterialTheme.typography.headlineSmall)
         }
+        IconButton(onClick={open("Музыка")}){Icon(Icons.Filled.PlayArrow,"Музыкальная комната")}
     }
-    Spacer(Modifier.height(6.dp))
-    SectionHead("Твоя чайная")
-    Column(Modifier.fillMaxWidth()){
-        TeaLink("Моя коллекция","${entries.count{it.kind=="collection"}} чаёв",Icons.Filled.Favorite){open("Коллекция")};TeaDivider()
-        TeaLink("Подобрать чай",recommendation.name,Icons.Filled.Search){open("Подбор")};TeaDivider()
-        TeaLink("Каталог","52 разновидности",Icons.Filled.List){open("Каталог")};TeaDivider()
-        TeaLink("История",if(entries.any{it.kind=="journal"})"${entries.count{it.kind=="journal"}} чаепитий" else "Чайный дневник",Icons.Filled.DateRange){open("Дневник")}
+    TeaDivider()
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        TextButton(onClick={open("Коллекция")},modifier=Modifier.weight(1f)){Text("Коллекция")}
+        TextButton(onClick={open("Подбор")},modifier=Modifier.weight(1f)){Text("Подобрать чай")}
     }
-    SectionHead("Чай дня")
-    Row(Modifier.fillMaxWidth().clip(TeaRound).background(palette.surface).clickable{choose(day)}.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(15.dp)){
-        BotanicalArt(day.category,Modifier.size(88.dp))
-        Column(Modifier.weight(1f)){Text(day.name,style=MaterialTheme.typography.headlineSmall);Muted(day.taste)}
-        Icon(Icons.Filled.KeyboardArrowRight,null,tint=palette.onSurfaceVariant)
-    }
-    TeaLink("Чайная ночь","Тишина и мягкий свет",Icons.Filled.Star){open("Ночная церемония")}
-    TeaLink("Музыкальная комната","20 оригинальных композиций",Icons.Filled.PlayArrow){open("Музыка")}
+    TextButton(onClick={open("Дневник")},modifier=Modifier.fillMaxWidth()){Text("История чаепитий")}
 }
-// Small helper intentionally avoids absolute layout; home remains scrollable at large text sizes.
-private fun Modifier.alignForHome():Modifier=fillMaxWidth()
-
 /** Original botanical illustrations: distinct tea-family leaves, veins, roasts and compressed cake. */
 @Composable internal fun BotanicalArt(category:String,modifier:Modifier=Modifier){
     val (bg,leaf)=when(category){
@@ -119,13 +110,13 @@ private fun Modifier.alignForHome():Modifier=fillMaxWidth()
 }
 
 @Composable internal fun PremiumSearch(value:String,onChange:(String)->Unit,placeholder:String="Найти чай"){
-    OutlinedTextField(value,onChange,modifier=Modifier.fillMaxWidth(),singleLine=true,shape=TeaSoft,placeholder={Text(placeholder)},leadingIcon={Icon(Icons.Filled.Search,null)},trailingIcon={if(value.isNotEmpty())IconButton(onClick={onChange("")}){Icon(Icons.Filled.Close,"Очистить поиск")}},colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=MaterialTheme.colorScheme.outlineVariant,unfocusedContainerColor=MaterialTheme.colorScheme.surface))
+    OutlinedTextField(value,onChange,modifier=Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(28.dp),placeholder={Text(placeholder)},leadingIcon={Icon(Icons.Filled.Search,null)},trailingIcon={if(value.isNotEmpty())IconButton(onClick={onChange("")}){Icon(Icons.Filled.Close,"Очистить поиск")}},colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=MaterialTheme.colorScheme.outlineVariant,unfocusedContainerColor=MaterialTheme.colorScheme.surface))
 }
 @Composable internal fun TeaListRow(t:Tea,onClick:()->Unit,favorite:Boolean?=null,onFavorite:(()->Unit)?=null,selected:Boolean=false){
     Row(Modifier.fillMaxWidth().clip(TeaSoft).clickable(role=Role.Button,onClick=onClick).padding(vertical=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
-        BotanicalArt(t.category,Modifier.size(76.dp))
+        BotanicalArt(t.category,Modifier.size(88.dp))
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
-            Text(t.name,style=MaterialTheme.typography.titleMedium)
+            Text(t.name,style=MaterialTheme.typography.headlineSmall.copy(fontSize=23.sp,lineHeight=27.sp))
             Text(t.category,color=MaterialTheme.colorScheme.secondary,style=MaterialTheme.typography.labelMedium)
             Text(t.taste,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
         }
@@ -136,7 +127,7 @@ private fun Modifier.alignForHome():Modifier=fillMaxWidth()
 @Composable internal fun PremiumCatalog(teas:List<Tea>,entries:List<Entry>,onDetail:(Tea)->Unit,onFavorite:(Tea)->Unit){
     var query by rememberSaveable{mutableStateOf("")};var cat by rememberSaveable{mutableStateOf("Все")};var only by rememberSaveable{mutableStateOf(false)}
     val filtered=remember(teas,entries,cat,only,query){teas.filter{(cat=="Все"||it.category==cat)&&listOf(it.name,it.chinese,it.region,it.taste,it.pinyin).any{v->v.contains(query,true)}&&(!only||entries.any{e->e.kind=="favorite"&&e.title==it.name})}}
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=22.dp,end=22.dp,bottom=28.dp,top=10.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=22.dp,end=22.dp,bottom=28.dp,top=10.dp),verticalArrangement=Arrangement.spacedBy(17.dp)){
         item{Text("Каталог чая",style=MaterialTheme.typography.displayMedium)}
         item{PremiumSearch(query,{query=it})}
         item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){FilterChip(only,{only=!only},label={Text("Избранное")},leadingIcon={Icon(Icons.Filled.Favorite,null,Modifier.size(16.dp))});(listOf("Все")+teas.map{it.category}.distinct()).forEach{c->FilterChip(c==cat,{cat=c},label={Text(c)})}}}
@@ -236,6 +227,8 @@ private fun Modifier.alignForHome():Modifier=fillMaxWidth()
     val prefs=c.getSharedPreferences("settings",0); val view=LocalView.current;val t=teas[r.teaId]
     var now by remember{mutableLongStateOf(System.currentTimeMillis())}
     var controls by rememberSaveable{mutableStateOf(false)}
+    var style by rememberSaveable{mutableStateOf(TimerStyle.from(prefs.getString("timerStyle",null)).name)}
+    val timerStyle=TimerStyle.from(style)
     var taste by rememberSaveable{mutableStateOf(false)}
     var endConfirm by rememberSaveable{mutableStateOf(false)}
     val motion=prefs.getBoolean("effects",true)&&!prefs.getBoolean("reducedMotion",false)&&ValueAnimator.areAnimatorsEnabled()&&!focus
@@ -260,20 +253,16 @@ private fun Modifier.alignForHome():Modifier=fillMaxWidth()
     Column(Modifier.fillMaxWidth().clickable(enabled=focus,onClickLabel="Вернуть управление"){onFocus()},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)){
         Text(t.name,style=MaterialTheme.typography.headlineLarge,textAlign=TextAlign.Center)
         Text(if(r.method==Method.GONGFU)"Пролив ${s.index+1} из ${r.times.size}" else r.method.title,color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodyLarge)
-        Box(Modifier.fillMaxWidth().height(230.dp),contentAlignment=Alignment.Center){
-            if(!night)Canvas(Modifier.fillMaxSize()){drawCircle(Brush.radialGradient(listOf(Color(0xFFC4A278).copy(alpha=.16f),Color.Transparent),center, size.minDimension*.65f),size.minDimension*.65f)}
-            TeapotScene(t,phase,s.finishedAt,now,motion,Modifier.fillMaxWidth().height(220.dp))
+        if(s.finished) {
+            TeapotScene(t,phase,s.finishedAt,now,motion,Modifier.fillMaxWidth().height(260.dp))
+        } else {
+            ZenTimerVisual(timerStyle,seconds,progress,phase,motion,now,t,Modifier.fillMaxWidth())
+            TeapotScene(t,phase,s.finishedAt,now,motion,Modifier.fillMaxWidth().height(124.dp))
         }
         if(s.finished){
             Text("Чай готов.",style=MaterialTheme.typography.displayMedium,textAlign=TextAlign.Center)
             Muted(if(r.method==Method.RESIN)"Перемешай настой." else if(r.method==Method.THERMOS&&!r.basket)"Лист продолжает настаиваться." else "Слей настой и наслаждайся.")
         }else{
-            BoxWithConstraints(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
-                val fontScale=LocalDensity.current.fontScale
-                val digitSize=min(76f,(maxWidth.value/3.15f)/fontScale)
-                Text(String.format(Locale.ROOT,"%02d:%02d",seconds/60,seconds%60),style=MaterialTheme.typography.displayLarge.copy(fontFamily=androidx.compose.ui.text.font.FontFamily.SansSerif,fontSize=digitSize.sp,lineHeight=(digitSize*1.12f).sp,letterSpacing=(-2).sp,fontFeatureSettings="tnum",fontWeight=FontWeight.Light),modifier=Modifier.semantics{contentDescription="Осталось $seconds секунд"})
-            }
-            LinearProgressIndicator(progress={progress},modifier=Modifier.fillMaxWidth(.56f).height(3.dp).clip(CircleShape),color=MaterialTheme.colorScheme.primary,trackColor=MaterialTheme.colorScheme.outlineVariant)
             Muted(when(phase){CeremonyPhase.PAUSED->"На паузе";CeremonyPhase.BREWING->"Заваривается";CeremonyPhase.PREPARING->"Подготовь чай";else->"Залей водой"})
         }
     }
@@ -290,12 +279,20 @@ private fun Modifier.alignForHome():Modifier=fillMaxWidth()
         TextButton(onClick={TeaClock.adjust(c,-5);refresh()}){Text("−5 с")}
         TextButton(onClick={TeaClock.adjust(c,5);refresh()}){Text("+5 с")}
     }
-    if(noExact||noNotifications)TextButton(onClick={controls=true},modifier=Modifier.fillMaxWidth()){Text("Настроить фоновые сигналы",style=MaterialTheme.typography.bodySmall)}
+    if((noExact||noNotifications)&&!s.running&&!s.finished)TextButton(onClick={controls=true},modifier=Modifier.fillMaxWidth()){Text("Настроить фоновые сигналы",style=MaterialTheme.typography.bodySmall)}
     if(taste)TeaSheet("Какой получился чай?",{taste=false}){
         listOf("Слабый" to -1,"Идеально" to 0,"Горький" to 1).forEach{(n,v)->TeaLink(n){TeaClock.feedback(c,v);refresh();taste=false}}
         Muted("Оценка поможет скорректировать следующие проливы.")
     }
     if(controls)TeaSheet("Церемония",{controls=false}){
+        SectionHead("Оформление таймера")
+        TimerStyle.entries.forEach{item->
+            Row(Modifier.fillMaxWidth().clip(TeaSoft).clickable(role=Role.RadioButton){style=item.name;prefs.edit().putString("timerStyle",style).apply()}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+                RadioButton(selected=timerStyle==item,onClick={style=item.name;prefs.edit().putString("timerStyle",style).apply()})
+                Column{Text(item.title,style=MaterialTheme.typography.titleMedium);Muted(item.description)}
+            }
+        }
+        TeaDivider()
         if(!s.finished){Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={TeaClock.adjust(c,-5);refresh()},Modifier.weight(1f)){Text("−5 с")};OutlinedButton(onClick={TeaClock.adjust(c,5);refresh()},Modifier.weight(1f)){Text("+5 с")}}
             TeaLink("Сбросить время"){TeaClock.reset(c);refresh();controls=false}
             if(!s.running&&s.prepared&&s.index<r.times.lastIndex)TeaLink("Пропустить пролив"){TeaClock.next(c);refresh();controls=false}}
@@ -324,9 +321,9 @@ private fun Modifier.alignForHome():Modifier=fillMaxWidth()
     Canvas(modifier.clip(TeaRound).semantics{contentDescription="Обложка музыкальной комнаты"}){
         val w=size.width;val h=size.height
         val day=(hash and 1)==0
-        val base=if(day)Color(0xFFB7B8A0)else Color(0xFF313E3D)
-        val sky=if(day)Color(0xFFF0DFC1)else Color(0xFF707D70)
-        drawRect(Brush.verticalGradient(listOf(sky,base,Color(0xFF354D41))))
+        val base=if(day)Color(0xFFC2B29B)else Color(0xFF45435D)
+        val sky=if(day)Color(0xFFF0DFC1)else Color(0xFF8A819D)
+        drawRect(Brush.verticalGradient(listOf(sky,base,Color(0xFF35324C))))
         val mx=w*.72f;val my=h*.27f
         drawCircle(Brush.radialGradient(listOf(Color(0xFFFFE6B9).copy(alpha=.36f),Color.Transparent),Offset(mx,my),h*.29f),h*.29f,Offset(mx,my))
         drawCircle(Color(0xFFECD6AB),h*.11f,Offset(mx,my))

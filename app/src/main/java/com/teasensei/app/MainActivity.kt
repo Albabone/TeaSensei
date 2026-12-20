@@ -72,7 +72,7 @@ class MainActivity:ComponentActivity(){
     var recipeText by rememberSaveable{mutableStateOf(Brew.calculate(vm.teas[8],Method.GONGFU,120).json().toString())}
     val recipe=remember(recipeText){Recipe.read(recipeText)}
     fun update(r:Recipe){recipeText=r.json().toString();selected=r.teaId}
-    var theme by remember{mutableStateOf(p.getString("theme","Тёмная")!!)}
+    var theme by remember{mutableStateOf(p.getString("theme","Светлая")!!)}
     var font by remember{mutableStateOf(p.getString("font","Обычный")!!)}
     var night by rememberSaveable{mutableStateOf(p.getBoolean("activeNight",false))}
     var focus by rememberSaveable{mutableStateOf(p.getBoolean("activeFocus",false))}
@@ -104,7 +104,7 @@ class MainActivity:ComponentActivity(){
     }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){}
     fun begin(n:Boolean){TeaClock.begin(c,recipe);p.edit().putString("last",recipe.json().toString()).apply();refresh();night=n;focus=false;page="Таймер";if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)permission.launch(Manifest.permission.POST_NOTIFICATIONS)}
-    val light=(theme=="Светлая"||theme=="Системная"&&!isSystemInDarkTheme())&&!inNight
+    val light=(theme=="Светлая"||theme=="Системная"&&!isSystemInDarkTheme())&&page!="Таймер"
     val scheme=teaColors(light,theme=="AMOLED"||inNight)
     SideEffect{val bars=WindowCompat.getInsetsController(activity.window,activity.window.decorView);bars.isAppearanceLightStatusBars=light;bars.isAppearanceLightNavigationBars=light}
     val d=LocalDensity.current
@@ -114,7 +114,7 @@ class MainActivity:ComponentActivity(){
       Scaffold(containerColor=scheme.background,bottomBar={
         if(page in listOf("Главная","Каталог","Профиль")||page=="Заваривание"&&step==0)PremiumNav(page){dest->navigate(dest)}
       }){inner->
-        Box(Modifier.fillMaxSize().padding(inner),contentAlignment=Alignment.TopCenter){
+        Box(Modifier.fillMaxSize().then(if(page=="Таймер"&&theme!="AMOLED"&&!inNight)Modifier.background(Brush.verticalGradient(listOf(Color(0xFF131C35),Color(0xFF302C53),Color(0xFF473951)))) else Modifier).padding(inner),contentAlignment=Alignment.TopCenter){
             if(page=="Каталог"){
                 Box(Modifier.widthIn(max=620.dp).fillMaxHeight()){
                     PremiumCatalog(vm.teas,entries,onDetail={selected=it.id;backPage="Каталог";page="О чае"},onFavorite={t->val e=entries.firstOrNull{it.kind=="favorite"&&it.title==t.name};if(e==null)vm.save("favorite",t.name,JSONObject().put("tea",t.id))else vm.delete(e)})
@@ -153,7 +153,7 @@ class MainActivity:ComponentActivity(){
                         "Музыка"->MusicScreen(vm,entries)
                         "Коллекция","Посуда","Дневник","Рецепты"->RecordsScreen(page,vm,entries,onRecipe={update(it);step=2;backPage=page;page="Заваривание";night=false})
                         "Настройки"->SettingsScreen(vm,theme,font,{theme=it;p.edit().putString("theme",it).apply()},{font=it;p.edit().putString("font",it).apply()})
-                        "Профиль"->{Text("Твоя чайная",style=MaterialTheme.typography.displayMedium);Muted("${entries.count{it.kind=="journal"}} чаепитий · ${entries.count{it.kind=="collection"}} чаёв в коллекции");listOf("Коллекция","Дневник","Рецепты","Посуда","Подбор","Музыка","Настройки").forEach{n->TeaLink(n){navigate(n)};TeaDivider()}}
+                        "Профиль"->{Text("Твоя чайная",style=MaterialTheme.typography.displayMedium);Muted("${entries.count{it.kind=="journal"}} чаепитий · ${entries.count{it.kind=="collection"}} чаёв в коллекции");listOf("Коллекция","Дневник","Рецепты","Посуда","Подбор","Музыка","Ночная церемония","Настройки").forEach{n->TeaLink(n){navigate(n)};TeaDivider()}}
                     }
                     Spacer(Modifier.height(18.dp))
                 }
@@ -293,11 +293,11 @@ private fun recommend(teas:List<Tea>,taste:String,body:String,roast:String,entri
         TeaLink(section){subsection=if(subsection==section)"" else section}
         if(subsection==section)Panel{
             when(section){
-                "Оформление"->{Picker("Тема",theme,listOf("Тёмная","Светлая","AMOLED","Системная"),{it},onTheme);Picker("Размер текста",font,listOf("Мелкий","Обычный","Крупный"),{it},onFont)}
+                "Оформление"->{Picker("Тема",theme,listOf("Тёмная","Светлая","AMOLED","Системная"),{it},onTheme);Picker("Размер текста",font,listOf("Мелкий","Обычный","Крупный"),{it},onFont);var style by remember{mutableStateOf(TimerStyle.from(p.getString("timerStyle",null)))};Picker("Оформление таймера",style,TimerStyle.entries,{it.title}){style=it;p.edit().putString("timerStyle",it.name).apply()}}
                 "Звуки и уведомления"->{Row(verticalAlignment=Alignment.CenterVertically){Text("Звуковой сигнал",Modifier.weight(1f));Switch(sound,{sound=it;p.edit().putBoolean("signal",it).apply()})};Row(verticalAlignment=Alignment.CenterVertically){Text("Вибрация",Modifier.weight(1f));Switch(vib,{vib=it;p.edit().putBoolean("vibrate",it).apply()})};Picker("Тип сигнала",signalMode,listOf("Мелодия","Короткий","Колокольчик","Случайный","Только вибрация","Тишина"),{it}){signalMode=it;p.edit().putString("signalMode",it).apply()};TeaLink("Системные уведомления"){c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,c.packageName))};if(Build.VERSION.SDK_INT>=31)TeaLink("Точные будильники"){runCatching{c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:${c.packageName}")))}};Muted("Громкость уведомлений регулируется Android. Режим «Не беспокоить» соблюдается.")}
                 "Чайная ночь"->{listOf(Triple("effects","Анимация чайника",true),Triple("reducedMotion","Минимум движения",false),Triple("fullNight","Полноэкранный режим",true),Triple("dimNight","Приглушённая яркость",false)).forEach{(key,label,default)->var enabled by remember{mutableStateOf(p.getBoolean(key,default))};Row(verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(enabled,{enabled=it;p.edit().putBoolean(key,it).apply()})}};Muted("Системное уменьшение анимаций учитывается автоматически.")}
                 "Резервная копия"->{PrimaryAction("Экспорт JSON",{export.launch("TeaSensei-backup.json")});OutlinedButton(onClick={import.launch(arrayOf("application/json","text/plain"))},modifier=Modifier.fillMaxWidth()){Text("Импорт JSON (объединить)")};Muted("Фото и аудио не копируются внутрь JSON; их потребуется выбрать снова на другом устройстве.");if(msg.isNotBlank())Text(msg)}
-                else->{Text("TeaSensei 1.2.0",style=MaterialTheme.typography.headlineSmall);Muted("Офлайн · без рекламы");Text("Вкусы и параметры заваривания — ориентиры. Чай содержит кофеин, его содержание зависит от партии и способа приготовления.");Muted("20 оригинальных композиций · CC0 1.0.")}
+                else->{Text("TeaSensei 1.3.0 · Zen Editorial",style=MaterialTheme.typography.headlineSmall);Muted("Офлайн · без рекламы");Text("Вкусы и параметры заваривания — ориентиры. Чай содержит кофеин, его содержание зависит от партии и способа приготовления.");Muted("20 оригинальных композиций · CC0 1.0. Шрифты Noto Serif Display и Noto Sans · SIL OFL 1.1. Чайник — оригинальный 3D-рендер. Пиалы — оригинальные фотореалистичные ИИ-иллюстрации.")}
             }
         }
         TeaDivider()
