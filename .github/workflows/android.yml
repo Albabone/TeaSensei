@@ -89,6 +89,7 @@ jobs:
         with:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
       - name: Build signed release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           TEASENSEI_KEYSTORE_B64: ${{ secrets.TEASENSEI_KEYSTORE_B64 }}
           TEASENSEI_STORE_PASSWORD: ${{ secrets.TEASENSEI_STORE_PASSWORD }}
@@ -102,12 +103,19 @@ jobs:
           trap 'rm -f "$TEASENSEI_KEYSTORE"' EXIT
           gradle --no-daemon testDebugUnitTest lintDebug assembleRelease
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/release/app-release.apk
-      - name: Upload signed preview (private artifact, no release)
+      - name: Build unsigned preview for offline signing
+        if: github.ref == 'refs/heads/feature/custom-gongfu-steeps-1.4.1'
+        run: |
+          gradle --no-daemon assembleRelease
+          mkdir -p preview
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk preview/TeaSensei-1.4.1-unsigned.apk
+          cp "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" preview/apksigner.jar
+      - name: Upload unsigned preview for offline signing
         if: github.ref == 'refs/heads/feature/custom-gongfu-steeps-1.4.1'
         uses: actions/upload-artifact@v4
         with:
-          name: TeaSensei-1.4.1-signed
-          path: app/build/outputs/apk/release/app-release.apk
+          name: TeaSensei-1.4.1-offline-signing
+          path: preview/
       - name: Publish APK
         if: startsWith(github.ref, 'refs/tags/v')
         env:
