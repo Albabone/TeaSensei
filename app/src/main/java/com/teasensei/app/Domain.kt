@@ -14,6 +14,13 @@ data class Recipe(val teaId:Int,val method:Method,val water:Int,val grams:Double
     companion object { fun read(s:String):Recipe { val j=JSONObject(s); val a=j.getJSONArray("times"); val method=Method.valueOf(j.getString("method"));val r=Recipe(j.getInt("tea"),method,j.getInt("water"),j.getDouble("grams"),j.getInt("temp"),List(a.length()){a.getInt(it)},Strength.valueOf(j.optString("strength","BALANCED")),j.optBoolean("basket",true));require(r.teaId in 0..51&&r.water in method.min..method.max&&r.grams.isFinite()&&r.grams in 0.0..200.0&&r.temp in 50..100&&r.times.size in 1..30&&r.times.all{it in 1..3600});return r } }
 }
 object Brew {
+    /** Retain the selected durations and suggest a duration for each additional pour. */
+    const val MAX_POURS = 30
+    fun withPourCount(times:List<Int>,count:Int):List<Int> {
+        require(times.isNotEmpty())
+        val target=count.coerceIn(1,MAX_POURS)
+        return List(target){i->if(i<times.size)times[i] else (times.last()+(i-times.lastIndex)*5).coerceIn(1,3600)}
+    }
     fun calculate(t:Tea, m:Method, water:Int, strength:Strength=Strength.BALANCED, resin:Double=0.0, basket:Boolean=true):Recipe {
         val mode=if(t.category=="Концентрат") Method.RESIN else m
         val w=water.coerceIn(mode.min,mode.max)

@@ -7,6 +7,37 @@ class BrewTest {
     private val dhp=teas.first{it.name=="Да Хун Пао"}
     @Test fun catalog(){assertTrue(teas.size>=50);assertEquals(teas.size,teas.map{it.name}.distinct().size);assertTrue(teas.all{it.pours.isNotEmpty()&&it.temp in 70..100})}
     @Test fun gongfu(){val r=Brew.calculate(dhp,Method.GONGFU,120);assertEquals(7.2,r.grams,0.001);assertEquals(96,r.temp);assertEquals(listOf(10,12,15,20,30,45,65,90),r.times)}
+    @Test fun customPourCount(){
+        val times=listOf(8,12,17,25,40,60)
+        assertEquals(listOf(8,12,17,25),Brew.withPourCount(times,4))
+        assertEquals(times,Brew.withPourCount(times,6))
+        assertEquals(listOf(8,12,17,25,40,60,65,70),Brew.withPourCount(times,8))
+        assertEquals(1,Brew.withPourCount(times,0).size)
+        assertEquals(Brew.MAX_POURS,Brew.withPourCount(times,100).size)
+        assertEquals(listOf(3599,3600,3600),Brew.withPourCount(listOf(3599),3))
+    }
+    @Test fun previousPourRewindsAndRestoresCustomDuration(){
+        val r=Brew.calculate(dhp,Method.GONGFU,120).copy(times=listOf(8,12,17,25))
+        val s=ClockState(r,2,17000,0,100,2,false)
+        val back=s.previous()!!
+        assertEquals(1,back.index);assertEquals(12000L,back.remaining)
+        assertEquals(r,back.recipe);assertFalse(back.running);assertFalse(back.finished)
+        assertEquals(1,back.completed);assertEquals(setOf(0),back.completedIndices)
+        val repeat=back.copy(deadline=10000).complete(10000)
+        assertEquals(2,repeat.completed)
+        assertEquals(CeremonyPhase.POURING,repeat.phase(10000))
+    }
+    @Test fun previousPourBoundariesAndSkippedSteps(){
+        val r=Brew.calculate(dhp,Method.GONGFU,120)
+        val s=ClockState(r,3,0,0,100,2,true,finishedAt=10000,completedIndices=setOf(0,3))
+        val back=s.previous()!!
+        assertEquals(2,back.index);assertEquals(1,back.completed)
+        assertEquals(setOf(0),back.completedIndices);assertEquals(0L,back.finishedAt)
+        assertNull(s.copy(deadline=15000).previous())
+        assertNull(s.copy(index=0).previous())
+        assertNull(s.copy(recipe=r.copy(method=Method.POT)).previous())
+        assertNotNull(s.copy(finished=false,paused=true).previous())
+    }
     @Test fun strength(){assertTrue(Brew.calculate(dhp,Method.GONGFU,120,Strength.SOFT).grams<Brew.calculate(dhp,Method.GONGFU,120,Strength.RICH).grams)}
     @Test fun distinctTeas(){val green=teas.first{it.name=="Лун Цзин"};assertNotEquals(Brew.calculate(green,Method.GONGFU,120).times,Brew.calculate(dhp,Method.GONGFU,120).times)}
     @Test fun thermos(){val a=Brew.calculate(dhp,Method.THERMOS,1000,basket=true);val b=Brew.calculate(dhp,Method.THERMOS,1000,basket=false);assertTrue(a.grams>b.grams);assertTrue(a.temp>b.temp);assertEquals(1,a.times.size)}

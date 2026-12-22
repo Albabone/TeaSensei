@@ -177,14 +177,32 @@ import kotlin.math.*
         }
     }
     if(configure)TeaSheet("Настроить рецепт",{configure=false}){
-        NumberField("Вода, мл",r.water,r.method.min,r.method.max){update(Brew.calculate(t,r.method,it,r.str,r.grams,r.basket))}
-        Slider(r.water.toFloat(),{update(Brew.calculate(t,r.method,(it/10).toInt()*10,r.str,r.grams,r.basket))},valueRange=r.method.min.toFloat()..r.method.max.toFloat(),modifier=Modifier.semantics{contentDescription="Объём воды"})
-        if(r.method!=Method.RESIN)Picker("Крепость",r.str,Strength.entries,{it.title}){update(Brew.calculate(t,r.method,r.water,it,r.grams,r.basket))}
+        fun recalculate(water:Int=r.water,strength:Strength=r.str) {
+            val next=Brew.calculate(t,r.method,water,strength,r.grams,r.basket)
+            update(if(r.method==Method.GONGFU)next.copy(times=r.times,temp=r.temp) else next)
+        }
+        NumberField("Вода, мл",r.water,r.method.min,r.method.max){recalculate(water=it)}
+        Slider(r.water.toFloat(),{recalculate(water=(it/10).toInt()*10)},valueRange=r.method.min.toFloat()..r.method.max.toFloat(),modifier=Modifier.semantics{contentDescription="Объём воды"})
+        if(r.method!=Method.RESIN)Picker("Крепость",r.str,Strength.entries,{it.title}){recalculate(strength=it)}
         if(r.method==Method.THERMOS){Row(verticalAlignment=Alignment.CenterVertically){Text("Можно вынуть листья",Modifier.weight(1f));Switch(r.basket,{update(Brew.calculate(t,r.method,r.water,r.str,r.grams,it))})};Muted(if(r.basket)"После сигнала вынь ситечко." else "Лист останется в воде: возможна горечь.")}
         if(r.method==Method.RESIN)Muted("Введи дозу строго по рекомендации производителя. Кофеин в концентрате без анализа неизвестен.")
         var g by remember(r.grams){mutableStateOf(r.grams.toString())}
         Field("Масса, г",g,{g=it;it.replace(',','.').toDoubleOrNull()?.takeIf{v->v.isFinite()&&v in 0.0..200.0}?.let{v->update(r.copy(grams=v))}})
         NumberField("Температура, °C",r.temp,50,100){update(r.copy(temp=it))}
+        if(r.method==Method.GONGFU){
+            Text("Количество проливов",style=MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                listOf(4,6,8).forEach{count->
+                    FilterChip(selected=r.times.size==count,onClick={update(r.copy(times=Brew.withPourCount(r.times,count)))},label={Text(count.toString())},modifier=Modifier.weight(1f))
+                }
+            }
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Text("Своё количество",Modifier.weight(1f))
+                OutlinedButton(onClick={update(r.copy(times=Brew.withPourCount(r.times,r.times.size-1)))},enabled=r.times.size>1,modifier=Modifier.semantics{contentDescription="Уменьшить количество проливов"}){Text("−")}
+                Text(r.times.size.toString(),style=MaterialTheme.typography.titleLarge)
+                OutlinedButton(onClick={update(r.copy(times=Brew.withPourCount(r.times,r.times.size+1)))},enabled=r.times.size<Brew.MAX_POURS,modifier=Modifier.semantics{contentDescription="Увеличить количество проливов"}){Text("+")}
+            }
+        }
         Text(if(r.method==Method.GONGFU)"Проливы · до ${r.water*r.times.size} мл без учёта потерь" else "Около ${r.water} мл напитка",style=MaterialTheme.typography.titleMedium)
         r.times.forEachIndexed{i,v->NumberField(if(r.method==Method.GONGFU)"Пролив ${i+1}, сек" else "Настаивание, сек",v,1,3600){n->update(r.copy(times=r.times.mapIndexed{j,a->if(j==i)n else a}))}}
         Muted("Параметры — ориентир. Корректируй по вкусу и фактической партии.")
@@ -248,6 +266,11 @@ import kotlin.math.*
         if(prefs.getBoolean("vibrate",true))view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         when{!s.prepared->TeaClock.prepare(c);s.finished->{if(!TeaClock.next(c))onFinish()};s.running->TeaClock.pause(c);else->TeaClock.start(c)};refresh()
     },enabled=phase!=CeremonyPhase.POURING||!motion)
+    if(r.method==Method.GONGFU&&s.index>0){
+        TextButton(onClick={TeaClock.previous(c);refresh()},enabled=!s.running&&(phase!=CeremonyPhase.POURING||!motion),modifier=Modifier.fillMaxWidth()){
+            Icon(Icons.Filled.KeyboardArrowLeft,null);Text("Предыдущий пролив")
+        }
+    }
     if(s.finished&&r.method==Method.GONGFU&&s.index<r.times.lastIndex&&!s.rated)TextButton(onClick={taste=true},modifier=Modifier.fillMaxWidth()){Text("Оценить вкус")}
     else if(!s.finished&&s.running)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
         TextButton(onClick={TeaClock.adjust(c,-5);refresh()}){Text("−5 с")}
