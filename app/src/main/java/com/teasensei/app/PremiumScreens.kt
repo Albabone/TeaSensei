@@ -162,7 +162,7 @@ import kotlin.math.*
                             RecipeMetric("${r.grams}","г чая");RecipeMetric("${r.temp}°","вода");RecipeMetric("${r.times.first()}","сек • первый")
                         }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){RecipeMetric("${r.grams}","г чая",Modifier.weight(1f));RecipeMetric("${r.temp}°","вода",Modifier.weight(1f));RecipeMetric("${r.times.first()}","сек • первый",Modifier.weight(1.15f))}
                         TeaDivider()
-                        TeaLink("Настроить","Объём, крепость и проливы",Icons.Filled.Settings){configure=true}
+                        TeaLink("Настроить",if(r.method==Method.GONGFU)"Проливов: ${r.times.size} · ${if(r.autoPours)"рекомендация сенсея" else "своё время"}" else "Объём, крепость и время",Icons.Filled.Settings){configure=true}
                         if(r.method==Method.RESIN&&r.grams<=0)Muted("Укажи дозу смолы по рекомендации производителя.")
                     }}
                     PrimaryAction("Начать чаепитие",{start(night)},enabled=r.grams>0,icon=Icons.Filled.PlayArrow)
@@ -179,7 +179,7 @@ import kotlin.math.*
     if(configure)TeaSheet("Настроить рецепт",{configure=false}){
         fun recalculate(water:Int=r.water,strength:Strength=r.str) {
             val next=Brew.calculate(t,r.method,water,strength,r.grams,r.basket)
-            update(if(r.method==Method.GONGFU)next.copy(times=r.times,temp=r.temp) else next)
+            update(if(r.method==Method.GONGFU)Brew.refreshRecommendation(t,next.copy(times=r.times,temp=r.temp,autoPours=r.autoPours)) else next)
         }
         NumberField("Вода, мл",r.water,r.method.min,r.method.max){recalculate(water=it)}
         Slider(r.water.toFloat(),{recalculate(water=(it/10).toInt()*10)},valueRange=r.method.min.toFloat()..r.method.max.toFloat(),modifier=Modifier.semantics{contentDescription="Объём воды"})
@@ -187,24 +187,51 @@ import kotlin.math.*
         if(r.method==Method.THERMOS){Row(verticalAlignment=Alignment.CenterVertically){Text("Можно вынуть листья",Modifier.weight(1f));Switch(r.basket,{update(Brew.calculate(t,r.method,r.water,r.str,r.grams,it))})};Muted(if(r.basket)"После сигнала вынь ситечко." else "Лист останется в воде: возможна горечь.")}
         if(r.method==Method.RESIN)Muted("Введи дозу строго по рекомендации производителя. Кофеин в концентрате без анализа неизвестен.")
         var g by remember(r.grams){mutableStateOf(r.grams.toString())}
-        Field("Масса, г",g,{g=it;it.replace(',','.').toDoubleOrNull()?.takeIf{v->v.isFinite()&&v in 0.0..200.0}?.let{v->update(r.copy(grams=v))}})
-        NumberField("Температура, °C",r.temp,50,100){update(r.copy(temp=it))}
+        Field("Масса, г",g,{g=it;it.replace(',','.').toDoubleOrNull()?.takeIf{v->v.isFinite()&&v in 0.0..200.0}?.let{v->update(Brew.refreshRecommendation(t,r.copy(grams=v)))}})
+        NumberField("Температура, °C",r.temp,50,100){update(Brew.refreshRecommendation(t,r.copy(temp=it)))}
         if(r.method==Method.GONGFU){
+            SectionHead("Адаптивное заваривание")
+            Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+                Row(Modifier.fillMaxWidth().clip(TeaSoft).clickable(role=Role.RadioButton){update(Brew.useRecommendation(t,r))}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+                    RadioButton(selected=r.autoPours,onClick={update(Brew.useRecommendation(t,r))})
+                    Column{Text("Рекомендация сенсея",style=MaterialTheme.typography.titleMedium);Muted("Время подберётся под чай и количество проливов")}
+                }
+                Row(Modifier.fillMaxWidth().clip(TeaSoft).clickable(role=Role.RadioButton){update(r.copy(autoPours=false))}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+                    RadioButton(selected=!r.autoPours,onClick={update(r.copy(autoPours=false))})
+                    Column{Text("Своё время",style=MaterialTheme.typography.titleMedium);Muted("Редактируй каждый пролив вручную")}
+                }
+            }
             Text("Количество проливов",style=MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 listOf(4,6,8).forEach{count->
-                    FilterChip(selected=r.times.size==count,onClick={update(r.copy(times=Brew.withPourCount(r.times,count)))},label={Text(count.toString())},modifier=Modifier.weight(1f))
+                    FilterChip(selected=r.times.size==count,onClick={update(Brew.selectPourCount(t,r,count))},label={Text(count.toString())},modifier=Modifier.weight(1f).semantics{contentDescription="$count проливов"})
                 }
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Text("Своё количество",Modifier.weight(1f))
-                OutlinedButton(onClick={update(r.copy(times=Brew.withPourCount(r.times,r.times.size-1)))},enabled=r.times.size>1,modifier=Modifier.semantics{contentDescription="Уменьшить количество проливов"}){Text("−")}
+                OutlinedButton(onClick={update(Brew.selectPourCount(t,r,r.times.size-1))},enabled=r.times.size>1,modifier=Modifier.semantics{contentDescription="Уменьшить количество проливов"}){Text("−")}
                 Text(r.times.size.toString(),style=MaterialTheme.typography.titleLarge)
-                OutlinedButton(onClick={update(r.copy(times=Brew.withPourCount(r.times,r.times.size+1)))},enabled=r.times.size<Brew.MAX_POURS,modifier=Modifier.semantics{contentDescription="Увеличить количество проливов"}){Text("+")}
+                OutlinedButton(onClick={update(Brew.selectPourCount(t,r,r.times.size+1))},enabled=r.times.size<Brew.MAX_POURS,modifier=Modifier.semantics{contentDescription="Увеличить количество проливов"}){Text("+")}
             }
         }
         Text(if(r.method==Method.GONGFU)"Проливы · до ${r.water*r.times.size} мл без учёта потерь" else "Около ${r.water} мл напитка",style=MaterialTheme.typography.titleMedium)
-        r.times.forEachIndexed{i,v->NumberField(if(r.method==Method.GONGFU)"Пролив ${i+1}, сек" else "Настаивание, сек",v,1,3600){n->update(r.copy(times=r.times.mapIndexed{j,a->if(j==i)n else a}))}}
+        if(r.method==Method.GONGFU&&r.autoPours){
+            Surface(shape=TeaSoft,color=MaterialTheme.colorScheme.surfaceVariant){Column(Modifier.padding(12.dp)){
+                r.times.chunked(4).forEachIndexed{row,group->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        group.forEachIndexed{i,v->Column(Modifier.weight(1f).padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                            Text("${row*4+i+1}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${v} с",style=MaterialTheme.typography.titleMedium)
+                        }}
+                        repeat(4-group.size){Spacer(Modifier.weight(1f))}
+                    }
+                }
+            }}
+            Muted("Ориентировочная схема, а не гарантия всех проливов. Если вкус пропал, можно закончить раньше.")
+        }else{
+            r.times.forEachIndexed{i,v->NumberField(if(r.method==Method.GONGFU)"Пролив ${i+1}, сек" else "Настаивание, сек",v,1,3600){n->update(r.copy(times=r.times.mapIndexed{j,a->if(j==i)n else a},autoPours=false))}}
+            if(r.method==Method.GONGFU)TextButton(onClick={update(Brew.useRecommendation(t,r))},modifier=Modifier.fillMaxWidth()){Text("Восстановить рекомендованное время")}
+        }
         Muted("Параметры — ориентир. Корректируй по вкусу и фактической партии.")
         PrimaryAction("Готово",{configure=false})
     }

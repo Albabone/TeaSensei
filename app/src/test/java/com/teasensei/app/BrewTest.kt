@@ -7,6 +7,57 @@ class BrewTest {
     private val dhp=teas.first{it.name=="Да Хун Пао"}
     @Test fun catalog(){assertTrue(teas.size>=50);assertEquals(teas.size,teas.map{it.name}.distinct().size);assertTrue(teas.all{it.pours.isNotEmpty()&&it.temp in 70..100})}
     @Test fun gongfu(){val r=Brew.calculate(dhp,Method.GONGFU,120);assertEquals(7.2,r.grams,0.001);assertEquals(96,r.temp);assertEquals(listOf(10,12,15,20,30,45,65,90),r.times)}
+    @Test fun adaptiveNativeProfilesStayExact(){
+        for(tea in teas.filter{it.category!="Концентрат"}){
+            for(water in listOf(50,120,600)){
+                val base=Brew.calculate(tea,Method.GONGFU,water)
+                assertTrue(base.autoPours)
+                assertEquals(tea.pours,Brew.recommendedPours(tea,base))
+                assertEquals(base,Brew.useRecommendation(tea,base))
+            }
+        }
+    }
+    @Test fun adaptiveDifferentCountsAreNotTruncated(){
+        val base=Brew.calculate(dhp,Method.GONGFU,120)
+        val four=Brew.selectPourCount(dhp,base,4)
+        val six=Brew.selectPourCount(dhp,four,6)
+        assertEquals(4,four.times.size);assertEquals(6,six.times.size)
+        assertNotEquals(base.times.take(4),four.times);assertNotEquals(base.times.take(6),six.times)
+        assertEquals(base.times,Brew.selectPourCount(dhp,four,8).times)
+        assertEquals(base.times,Brew.selectPourCount(dhp,six,8).times)
+        assertEquals(six.times,Brew.selectPourCount(dhp,base,6).times)
+        assertTrue(four.times.last()<base.times.last())
+        assertTrue(four.times.sum()<base.times.sum())
+    }
+    @Test fun adaptiveBoundsAndTeaSpecificProfiles(){
+        for(tea in teas.filter{it.category!="Концентрат"}){
+            val base=Brew.calculate(tea,Method.GONGFU,120)
+            for(count in 1..Brew.MAX_POURS){
+                val p=Brew.recommendedPours(tea,base,count)
+                assertEquals(count,p.size);assertTrue(p.all{it in 1..3600})
+            }
+            assertEquals(1,Brew.recommendedPours(tea,base,0).size)
+            assertEquals(Brew.MAX_POURS,Brew.recommendedPours(tea,base,100).size)
+        }
+        val green=teas.first{it.name=="Лун Цзин"}
+        assertNotEquals(Brew.recommendedPours(dhp,Brew.calculate(dhp,Method.GONGFU,120),4),Brew.recommendedPours(green,Brew.calculate(green,Method.GONGFU,120),4))
+    }
+    @Test fun adaptiveDoseTemperatureAndManualPreservation(){
+        val base=Brew.selectPourCount(dhp,Brew.calculate(dhp,Method.GONGFU,120),4)
+        val colder=Brew.refreshRecommendation(dhp,base.copy(temp=base.temp-10))
+        val strongerDose=Brew.refreshRecommendation(dhp,base.copy(grams=base.grams*1.5))
+        assertTrue(colder.times.sum()>base.times.sum())
+        assertTrue(strongerDose.times.sum()<base.times.sum())
+        val manual=base.copy(times=listOf(9,13,21,34),autoPours=false)
+        assertEquals(manual.times,Brew.refreshRecommendation(dhp,manual.copy(temp=70,grams=4.0)).times)
+        assertEquals(listOf(9,13),Brew.selectPourCount(dhp,manual,2).times)
+        assertEquals(manual.times,Brew.selectPourCount(dhp,manual,4).times)
+        assertEquals(base,Brew.useRecommendation(dhp,manual))
+        assertFalse(Brew.adapt(base,0,1).autoPours)
+        assertEquals(base,Brew.adapt(base,0,0))
+        val pot=Brew.calculate(dhp,Method.POT,300)
+        assertEquals(pot,Brew.selectPourCount(dhp,pot,4))
+    }
     @Test fun customPourCount(){
         val times=listOf(8,12,17,25,40,60)
         assertEquals(listOf(8,12,17,25),Brew.withPourCount(times,4))

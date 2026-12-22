@@ -1,5 +1,7 @@
 package com.teasensei.app
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
+import kotlin.math.abs
 import org.json.JSONObject
 import org.json.JSONArray
 
@@ -9,9 +11,9 @@ data class Tea(val id:Int,val name:String,val chinese:String,val pinyin:String,v
 }
 enum class Method(val title:String,val min:Int,val max:Int,val defaultWater:Int) { GONGFU("Проливы",50,600,120), POT("Чайник",100,1500,500), THERMOS("Термос",250,2000,1000), RESIN("Смола",100,2000,500) }
 enum class Strength(val title:String,val factor:Double){ SOFT("Мягкий",.8), BALANCED("Сбалансированный",1.0), RICH("Насыщенный",1.2) }
-data class Recipe(val teaId:Int,val method:Method,val water:Int,val grams:Double,val temp:Int,val times:List<Int>,val str:Strength=Strength.BALANCED,val basket:Boolean=true) {
-    fun json()=JSONObject().put("tea",teaId).put("method",method.name).put("water",water).put("grams",grams).put("temp",temp).put("times",JSONArray(times)).put("strength",str.name).put("basket",basket)
-    companion object { fun read(s:String):Recipe { val j=JSONObject(s); val a=j.getJSONArray("times"); val method=Method.valueOf(j.getString("method"));val r=Recipe(j.getInt("tea"),method,j.getInt("water"),j.getDouble("grams"),j.getInt("temp"),List(a.length()){a.getInt(it)},Strength.valueOf(j.optString("strength","BALANCED")),j.optBoolean("basket",true));require(r.teaId in 0..51&&r.water in method.min..method.max&&r.grams.isFinite()&&r.grams in 0.0..200.0&&r.temp in 50..100&&r.times.size in 1..30&&r.times.all{it in 1..3600});return r } }
+data class Recipe(val teaId:Int,val method:Method,val water:Int,val grams:Double,val temp:Int,val times:List<Int>,val str:Strength=Strength.BALANCED,val basket:Boolean=true,val autoPours:Boolean=false) {
+    fun json()=JSONObject().put("tea",teaId).put("method",method.name).put("water",water).put("grams",grams).put("temp",temp).put("times",JSONArray(times)).put("strength",str.name).put("basket",basket).put("autoPours",autoPours)
+    companion object { fun read(s:String):Recipe { val j=JSONObject(s); val a=j.getJSONArray("times"); val method=Method.valueOf(j.getString("method"));val r=Recipe(j.getInt("tea"),method,j.getInt("water"),j.getDouble("grams"),j.getInt("temp"),List(a.length()){a.getInt(it)},Strength.valueOf(j.optString("strength","BALANCED")),j.optBoolean("basket",true),j.optBoolean("autoPours",false));require(r.teaId in 0..51&&r.water in method.min..method.max&&r.grams.isFinite()&&r.grams in 0.0..200.0&&r.temp in 50..100&&r.times.size in 1..30&&r.times.all{it in 1..3600});return r } }
 }
 object Brew {
     /** Retain the selected durations and suggest a duration for each additional pour. */
@@ -20,6 +22,40 @@ object Brew {
         require(times.isNotEmpty())
         val target=count.coerceIn(1,MAX_POURS)
         return List(target){i->if(i<times.size)times[i] else (times.last()+(i-times.lastIndex)*5).coerceIn(1,3600)}
+    }
+    /**
+     * A conservative starting point based on the tea's existing catalogue profile.
+     * Fewer infusions sample later points on that profile without forcing the longest
+     * exhaustion steep. More infusions spread the same profile across more steps.
+     * The temperature and dose factors are bounded taste heuristics, not extraction physics.
+     */
+    fun recommendedPours(t:Tea,r:Recipe,count:Int=r.times.size):List<Int> {
+        require(r.method==Method.GONGFU&&r.teaId==t.id&&t.pours.isNotEmpty())
+        val target=count.coerceIn(1,MAX_POURS)
+        val native=t.pours
+        val last=native.lastIndex.toDouble()
+        val end=if(target<native.size)last*(0.65+0.35*target.toDouble()/native.size) else last
+        // Typical dose already includes the chosen strength; do not cancel that choice.
+        val expected=(t.grams*r.water/100.0*r.str.factor*10).roundToInt()/10.0
+        val doseFactor=if(expected<=0.0||abs(r.grams-expected)<.051)1.0 else
+            (1.0/sqrt((r.grams/expected).coerceIn(.5,2.0))).coerceIn(.8,1.25)
+        val tempFactor=(1+(t.temp-r.temp)*.012).coerceIn(.8,1.25)
+        val factor=(doseFactor*tempFactor).coerceIn(.7,1.4)
+        return List(target){i->
+            val pos=if(target==1)minOf(2.0,end) else end*i/(target-1)
+            val lo=pos.toInt().coerceIn(0,native.lastIndex)
+            val hi=(lo+1).coerceAtMost(native.lastIndex)
+            val seconds=native[lo]+(native[hi]-native[lo])*(pos-lo)
+            (seconds*factor).roundToInt().coerceIn(1,3600)
+        }
+    }
+    fun useRecommendation(t:Tea,r:Recipe,count:Int=r.times.size):Recipe =
+        if(r.method==Method.GONGFU)r.copy(times=recommendedPours(t,r,count),autoPours=true) else r
+    fun refreshRecommendation(t:Tea,r:Recipe):Recipe =
+        if(r.method==Method.GONGFU&&r.autoPours)useRecommendation(t,r) else r
+    fun selectPourCount(t:Tea,r:Recipe,count:Int):Recipe {
+        if(r.method!=Method.GONGFU)return r
+        return if(r.autoPours)useRecommendation(t,r,count) else r.copy(times=withPourCount(r.times,count))
     }
     fun calculate(t:Tea, m:Method, water:Int, strength:Strength=Strength.BALANCED, resin:Double=0.0, basket:Boolean=true):Recipe {
         val mode=if(t.category=="Концентрат") Method.RESIN else m
@@ -38,11 +74,13 @@ object Brew {
             Method.RESIN -> listOf(45)
         }
         val temp=if(mode==Method.THERMOS&&!basket) (t.temp-5).coerceAtLeast(70) else t.temp
-        return Recipe(t.id,mode,w,grams,temp,time,strength,basket)
+        return Recipe(t.id,mode,w,grams,temp,time,strength,basket,autoPours=mode==Method.GONGFU)
     }
     fun adapt(r:Recipe,index:Int,feedback:Int):Recipe {
+        if(feedback==0||index>=r.times.lastIndex)return r
         val factor=when(feedback){-1->1.2;1->.75;else->1.0}
-        return r.copy(times=r.times.mapIndexed { i,v -> if(i>index) (v*factor).roundToInt().coerceIn(3,3600) else v })
+        val times=r.times.mapIndexed { i,v -> if(i>index) (v*factor).roundToInt().coerceIn(3,3600) else v }
+        return if(times==r.times)r else r.copy(times=times,autoPours=false)
     }
 }
 fun loadTeas(lines:List<String>)=lines.filter{it.isNotBlank()}.mapIndexed { i,line ->

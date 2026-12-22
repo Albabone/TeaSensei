@@ -105,7 +105,11 @@ try:
     tap('Начать чаепитие');find('Выбери чай');snapshot('05-select-tea')
     tap('Продолжить');find('В чём заварим?');tap('Гайвань')
     find('Твой рецепт');snapshot('06-recipe')
+    tap('Настроить')
+    node_tap(reachable('4 проливов'));snapshot('06a-adaptive-four')
+    node_tap(reachable('Готово'))
     tap('Начать чаепитие');tap('Готово');find('Начать')
+    find('Пролив 1 из 4')
     snapshot('07-zen-gradient')
     tap('Назад');find('Tea time');check_home('08-active-home',active=True)
     # Scroll to the resume action if the recipe check moved us down.
@@ -124,6 +128,9 @@ try:
     adb('shell','input','keyevent','3');time.sleep(15)
     adb('shell','am','start','-W','-n',PACKAGE+'/.MainActivity')
     find('Чай готов.');snapshot('11-background-return')
+    time.sleep(3)
+    node_tap(reachable('Предыдущий пролив'))
+    find('Пролив 1 из 4');find('Начать');snapshot('12-previous-pour')
     print('Smoke scenario passed',flush=True)
 finally:
     for name,args in [('gfxinfo',['shell','dumpsys','gfxinfo',PACKAGE,'framestats']),('meminfo',['shell','dumpsys','meminfo',PACKAGE]),('logcat',['logcat','-d','-t','1500'])]:
