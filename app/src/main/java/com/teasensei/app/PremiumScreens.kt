@@ -296,8 +296,8 @@ import kotlin.math.*
         when{!s.prepared->TeaClock.prepare(c);s.finished->{if(!TeaClock.next(c))onFinish()};s.running->TeaClock.pause(c);else->TeaClock.start(c)};refresh()
     },enabled=phase!=CeremonyPhase.POURING||!motion)
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        FilterChip(selected=timerMusic,onClick={timerMusic=true;prefs.edit().putBoolean("timerMusic",true).apply()},label={Text("С музыкой")},modifier=Modifier.weight(1f))
-        FilterChip(selected=!timerMusic,onClick={timerMusic=false;prefs.edit().putBoolean("timerMusic",false).apply()},label={Text("Без музыки")},modifier=Modifier.weight(1f))
+        FilterChip(selected=timerMusic,onClick={timerMusic=true;TimerMusic.setEnabled(c,true)},label={Text("С музыкой")},modifier=Modifier.weight(1f))
+        FilterChip(selected=!timerMusic,onClick={timerMusic=false;TimerMusic.setEnabled(c,false)},label={Text("Без музыки")},modifier=Modifier.weight(1f))
     }
     if(timerMusic){
         Picker("Музыка после таймера",completionTrack,TrackLibrary.tracks.indices.toList(),{TrackLibrary.tracks[it].title}){completionTrack=it;prefs.edit().putInt("track",it).apply()}

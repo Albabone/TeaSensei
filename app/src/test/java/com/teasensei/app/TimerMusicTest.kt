@@ -58,7 +58,7 @@ class TimerMusicTest {
     }
     @Test fun musicChoiceCanBeTurnedOffBeforeCompletion(){
         enable();due()
-        context.getSharedPreferences("settings",0).edit().putBoolean("timerMusic",false).commit()
+        TimerMusic.setEnabled(context,false)
         TeaClock.finishIfDue(context)
         assertNull(shadowOf(context).nextStartedService)
     }
@@ -94,6 +94,15 @@ class TimerMusicTest {
         TeaClock.pause(context)
         MusicControl.state.value=Playing("Timer track",true,timerCompletion=true)
         TeaClock.start(context)
+        assertEquals("stopTimerMusic",shadowOf(context).nextStartedService!!.action)
+    }
+    @Test fun withoutMusicStopsCompletionPlaybackButKeepsManualMusic(){
+        enable();MusicControl.state.value=Playing("Manual track",true)
+        TimerMusic.setEnabled(context,false)
+        assertNull(shadowOf(context).nextStartedService)
+        MusicControl.state.value=Playing("Timer track",true,timerCompletion=true)
+        TimerMusic.setEnabled(context,false)
+        assertFalse(context.getSharedPreferences("settings",0).getBoolean("timerMusic",true))
         assertEquals("stopTimerMusic",shadowOf(context).nextStartedService!!.action)
     }
 }

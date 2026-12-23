@@ -56,6 +56,10 @@ object MusicControl {
  }
 }
 internal object TimerMusic {
+ fun setEnabled(c:Context,enabled:Boolean){
+   c.getSharedPreferences("settings",0).edit().putBoolean("timerMusic",enabled).apply()
+   if(!enabled)stopForCountdown(c)
+ }
  fun playAfterTimer(c:Context):Boolean {
    val prefs=c.getSharedPreferences("settings",0)
    if(!prefs.getBoolean("timerMusic",false)||!prefs.getBoolean("signal",true)||prefs.getString("signalMode","Мелодия") in listOf("Тишина","Только вибрация"))return false
