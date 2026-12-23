@@ -8,8 +8,9 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import kotlin.math.ceil
+import java.util.UUID
 
-data class ClockState(val recipe:Recipe?,val index:Int,val remaining:Long,val deadline:Long,val started:Long,val completed:Int,val finished:Boolean,val prepared:Boolean=true,val paused:Boolean=false,val finishedAt:Long=0,val rated:Boolean=false,val completedIndices:Set<Int> = (0 until completed.coerceIn(0,30)).toSet()) {
+data class ClockState(val recipe:Recipe?,val index:Int,val remaining:Long,val deadline:Long,val started:Long,val completed:Int,val finished:Boolean,val prepared:Boolean=true,val paused:Boolean=false,val finishedAt:Long=0,val rated:Boolean=false,val completedIndices:Set<Int> = (0 until completed.coerceIn(0,30)).toSet(),val ceremonyId:String="") {
     val running get()=deadline>0
     fun phase(now:Long): CeremonyPhase=when {
         finished && finishedAt>0 && now-finishedAt in 0 until POUR_DURATION_MS -> CeremonyPhase.POURING
@@ -40,10 +41,10 @@ object TeaClock {
     fun read(c:Context):ClockState {
         val p=prefs(c)
         val done=p.getString("completedIndices",null)?.split(",")?.mapNotNull{it.toIntOrNull()?.takeIf{n->n in 0 until 30}}?.toSet()?: (0 until p.getInt("completed",0).coerceIn(0,30)).toSet()
-        return ClockState(runCatching{Recipe.read(p.getString("recipe","")!!)}.getOrNull(),p.getInt("index",0),p.getLong("remaining",0),p.getLong("deadline",0),p.getLong("started",0),p.getInt("completed",0),p.getBoolean("finished",false),p.getBoolean("prepared",true),p.getBoolean("paused",false),p.getLong("finishedAt",0),p.getBoolean("rated",false),done)
+        return ClockState(runCatching{Recipe.read(p.getString("recipe","")!!)}.getOrNull(),p.getInt("index",0),p.getLong("remaining",0),p.getLong("deadline",0),p.getLong("started",0),p.getInt("completed",0),p.getBoolean("finished",false),p.getBoolean("prepared",true),p.getBoolean("paused",false),p.getLong("finishedAt",0),p.getBoolean("rated",false),done,p.getString("ceremonyId","").orEmpty())
     }
     private fun save(c:Context,s:ClockState){
-        prefs(c).edit().putString("recipe",s.recipe?.json()?.toString()).putInt("index",s.index).putLong("remaining",s.remaining).putLong("deadline",s.deadline).putLong("started",s.started).putInt("completed",s.completed).putString("completedIndices",s.completedIndices.sorted().joinToString(",")).putBoolean("finished",s.finished).putBoolean("prepared",s.prepared).putBoolean("paused",s.paused).putLong("finishedAt",s.finishedAt).putBoolean("rated",s.rated).commit()
+        prefs(c).edit().putString("recipe",s.recipe?.json()?.toString()).putInt("index",s.index).putLong("remaining",s.remaining).putLong("deadline",s.deadline).putLong("started",s.started).putString("ceremonyId",s.ceremonyId).putInt("completed",s.completed).putString("completedIndices",s.completedIndices.sorted().joinToString(",")).putBoolean("finished",s.finished).putBoolean("prepared",s.prepared).putBoolean("paused",s.paused).putLong("finishedAt",s.finishedAt).putBoolean("rated",s.rated).commit()
     }
     private fun pi(c:Context)=PendingIntent.getBroadcast(c,42,Intent(c,TimerReceiver::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     fun exact(c:Context)=Build.VERSION.SDK_INT<31||c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
@@ -56,7 +57,7 @@ object TeaClock {
         catch(_:SecurityException){a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi(c))}
     }
     fun restore(c:Context){val s=read(c);if(s.running&&!finishIfDue(c))schedule(c,s)}
-    fun begin(c:Context,r:Recipe){cancel(c);save(c,ClockState(r,0,r.times.first()*1000L,0,System.currentTimeMillis(),0,false,prepared=false))}
+    fun begin(c:Context,r:Recipe){cancel(c);save(c,ClockState(r,0,r.times.first()*1000L,0,System.currentTimeMillis(),0,false,prepared=false,ceremonyId=UUID.randomUUID().toString()))}
     fun prepare(c:Context){val s=read(c);if(s.recipe!=null&&!s.running)save(c,s.copy(prepared=true))}
     fun start(c:Context){ val s=read(c);if(s.recipe==null||s.running||s.finished||!s.prepared)return;TimerMusic.stopForCountdown(c);val n=s.copy(deadline=System.currentTimeMillis()+s.remaining.coerceAtLeast(1000),finished=false,paused=false,finishedAt=0);save(c,n);schedule(c,n)}
     fun pause(c:Context){val s=read(c);if(!s.running||finishIfDue(c))return;cancel(c);save(c,s.copy(remaining=s.left(),deadline=0,paused=true))}
@@ -74,7 +75,7 @@ object TeaClock {
         val s=read(c);if(!s.running||s.left()>0)return false
         cancel(c);save(c,s.complete(System.currentTimeMillis()))
         // A late app restore must not unexpectedly start a full song minutes later.
-        val musicStarted=System.currentTimeMillis()-s.deadline in 0..30_000 && TimerMusic.playAfterTimer(c)
+        val musicStarted=System.currentTimeMillis()-s.deadline in 0L..30_000L && TimerMusic.playAfterTimer(c)
         notify(c,s,musicStarted);return true
     }
     fun end(c:Context){finishIfDue(c);val s=read(c);cancel(c);save(c,s.copy(remaining=s.left(),deadline=0,paused=false))}

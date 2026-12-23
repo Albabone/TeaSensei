@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.*
@@ -115,7 +116,7 @@ internal class TeaStorage(private val db:TeaDB,private val prefs:SharedPreferenc
     suspend fun saveCeremony(s:ClockState,title:String,rating:Int,note:String,favorite:Boolean,stockId:String?){
         val recipe=requireNotNull(s.recipe);require(s.started>0&&rating in 1..10)
         Recipe.read(recipe.json().toString())
-        val id=UUID.nameUUIDFromBytes("TeaSensei ceremony:${s.started}".toByteArray(Charsets.UTF_8)).toString()
+        val id=s.ceremonyId.ifBlank{UUID.nameUUIDFromBytes("TeaSensei ceremony:${s.started}".toByteArray(Charsets.UTF_8)).toString()}
         db.withTransaction{
             val saved=dao.find(id)
             if(saved!=null){check(saved.kind=="journal");return@withTransaction}
@@ -152,9 +153,9 @@ class TeaModel(app:Application):AndroidViewModel(app){
     fun save(kind:String,title:String,payload:JSONObject,id:String=UUID.randomUUID().toString())=viewModelScope.launch{dao.put(Entry(id,kind,title,payload.toString()))}
     fun delete(e:Entry)=viewModelScope.launch{dao.remove(e.id)}
     suspend fun export():String=withContext(Dispatchers.IO){storage.export()}
-    suspend fun import(s:String):Boolean=withContext(Dispatchers.IO){
+    suspend fun import(s:String):Boolean=viewModelScope.async(Dispatchers.IO){
         storage.import(s).also{if(!it){storageReady.value=false;storageError.value=true}}
-    }
+    }.await()
     suspend fun saveCeremony(s:ClockState,rating:Int,note:String,favorite:Boolean,stockId:String?)=
         storage.saveCeremony(s,teas[requireNotNull(s.recipe).teaId].name,rating,note,favorite,stockId)
 }

@@ -166,6 +166,21 @@ class StorageTest {
         storage.saveCeremony(session,stock.title,8,"",false,null)
         assertEquals("journal",db.entries().all().single().kind)
     }
+    @Test fun differentCeremoniesWithSameWallClockTimeAreNotDeduplicated()=runBlocking{
+        storage.saveCeremony(session.copy(ceremonyId="session-one"),stock.title,8,"",false,null)
+        storage.saveCeremony(session.copy(ceremonyId="session-two"),stock.title,8,"",false,null)
+        assertEquals(2,db.entries().all().size)
+    }
+    @Test fun ceremonyIdSurvivesTimerOperationsAndOldClockStateStillLoads(){
+        TeaClock.begin(context,recipe)
+        val id=TeaClock.read(context).ceremonyId
+        assertTrue(id.isNotBlank())
+        TeaClock.prepare(context);TeaClock.start(context);TeaClock.pause(context)
+        assertEquals(id,TeaClock.read(context).ceremonyId)
+        context.getSharedPreferences("clock",0).edit().remove("ceremonyId").commit()
+        assertEquals("",TeaClock.read(context).ceremonyId)
+        assertEquals(recipe,TeaClock.read(context).recipe)
+    }
     private class FailingPreferences(private val original:SharedPreferences):SharedPreferences by original {
         override fun edit():SharedPreferences.Editor {
             val editor=original.edit()
