@@ -1,11 +1,13 @@
 package com.teasensei.app
 import android.app.*
 import android.content.*
+import android.content.pm.ServiceInfo
 import android.media.*
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.IBinder
+import android.os.Build
 import kotlinx.coroutines.flow.MutableStateFlow
 
 data class Track(val title:String,val style:String,val raw:Int,val signal:Int)
@@ -46,13 +48,32 @@ object TrackLibrary {
  )
 }
 
-data class Playing(val title:String="",val playing:Boolean=false,val volume:Float=.6f,val error:String="",val sleepUntil:Long=0,val position:Long=0,val duration:Long=0)
+data class Playing(val title:String="",val playing:Boolean=false,val volume:Float=.6f,val error:String="",val sleepUntil:Long=0,val position:Long=0,val duration:Long=0,val timerCompletion:Boolean=false)
 object MusicControl {
  val state=MutableStateFlow(Playing())
  var onTimerSignal:(()->Unit)?=null
- fun send(c:Context,action:String,title:String="",uri:String="",value:Float=.6f,repeat:Boolean=false,queue:IntArray=intArrayOf()){
-   val i=Intent(c,MusicService::class.java).setAction(action).putExtra("title",title).putExtra("uri",uri).putExtra("value",value).putExtra("repeat",repeat).putExtra("queue",queue)
+ fun send(c:Context,action:String,title:String="",uri:String="",value:Float=.6f,repeat:Boolean=false,queue:IntArray=intArrayOf(),timerCompletion:Boolean=false){
+   val i=Intent(c,MusicService::class.java).setAction(action).putExtra("title",title).putExtra("uri",uri).putExtra("value",value).putExtra("repeat",repeat).putExtra("queue",queue).putExtra("timerCompletion",timerCompletion)
    if(action=="play")c.startForegroundService(i) else if(state.value.title.isNotBlank())c.startService(i)
+ }
+}
+internal object TimerMusic {
+ fun setEnabled(c:Context,enabled:Boolean){
+   c.getSharedPreferences("settings",0).edit().putBoolean("timerMusic",enabled).apply()
+   if(!enabled)stopForCountdown(c)
+ }
+ fun playAfterTimer(c:Context):Boolean {
+   val prefs=c.getSharedPreferences("settings",0)
+   if(!prefs.getBoolean("timerMusic",false)||!prefs.getBoolean("signal",true)||prefs.getString("signalMode","Мелодия") in listOf("Тишина","Только вибрация"))return false
+   val index=if(prefs.getBoolean("random",false))TrackLibrary.tracks.indices.random()else prefs.getInt("track",0).coerceIn(TrackLibrary.tracks.indices)
+   val track=TrackLibrary.tracks[index]
+   return try{
+     MusicControl.send(c,"play",track.title,"android.resource://${c.packageName}/${track.raw}",timerCompletion=true)
+     true
+   }catch(_:IllegalStateException){false}catch(_:SecurityException){false}
+ }
+ fun stopForCountdown(c:Context){
+   if(MusicControl.state.value.timerCompletion)MusicControl.send(c,"stopTimerMusic")
  }
 }
 class MusicService:Service(){
@@ -71,6 +92,8 @@ class MusicService:Service(){
  private var resumeAfterFocus=false
  private var destroyed=false
  private var sleepUntil=0L
+ private var timerCompletion=false
+ private var wantsPlayback=true
  private val sleepAction=Runnable{sleepUntil=0;stopSmooth()}
  override fun onBind(i:Intent?):IBinder?=null
  override fun onCreate(){
@@ -97,7 +120,7 @@ class MusicService:Service(){
   handler.post(progressTick)
  }
  private val progressTick=object:Runnable{override fun run(){if(destroyed)return;if(isPlaying())MusicControl.state.value=stateSnapshot();handler.postDelayed(this,if(isPlaying())500 else 1200)}}
- private fun stateSnapshot():Playing=Playing(title,isPlaying(),volume,sleepUntil=sleepUntil,position=runCatching{player?.currentPosition?.toLong()?:0L}.getOrDefault(0L),duration=runCatching{player?.duration?.toLong()?:0L}.getOrDefault(0L).coerceAtLeast(0))
+ private fun stateSnapshot():Playing=Playing(title,isPlaying(),volume,sleepUntil=sleepUntil,position=runCatching{player?.currentPosition?.toLong()?:0L}.getOrDefault(0L),duration=runCatching{player?.duration?.toLong()?:0L}.getOrDefault(0L).coerceAtLeast(0),timerCompletion=timerCompletion)
  private fun isPlaying()=runCatching{player?.isPlaying==true}.getOrDefault(false)
  private fun action(a:String)=PendingIntent.getService(this,a.hashCode(),Intent(this,MusicService::class.java).setAction(a),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
  private fun notification():Notification {
@@ -119,35 +142,51 @@ class MusicService:Service(){
     start()
    }
  }
- private fun resume(){runCatching{if(audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED){player?.start();gain=0f;fadeTo(1f);publish()}}}
- private fun pause(){fade?.cancel();runCatching{player?.pause();publish()}}
+ private fun resume(){wantsPlayback=true;runCatching{if(audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED){player?.start();gain=0f;fadeTo(1f);publish()}}}
+ private fun pause(){wantsPlayback=false;fade?.cancel();runCatching{player?.pause();publish()}}
  private fun stopSmooth(){if(isPlaying())fadeTo(0f){stopSelf()}else stopSelf()}
  private fun next(){
    if(queue.isEmpty()){stopSmooth();return}
    if(at+1>=queue.size){if(looping)at=0 else {stopSmooth();return}}else at++
    val t=TrackLibrary.tracks[queue[at]];play(t.title,"android.resource://$packageName/${t.raw}")
  }
+ private fun playbackFailed(message:String){
+   MusicControl.state.value=Playing(error=message)
+   if(timerCompletion)TeaClock.musicFailed(this)
+   stopSelf()
+ }
+ private fun startPrepared(m:MediaPlayer,attempt:Int=0){
+   if(destroyed||player!==m||!wantsPlayback)return
+   if(runCatching{audio.requestAudioFocus(focus)}.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED){
+     gain=0f;applyVolume();m.start();fadeTo(1f);publish()
+   }else if(Build.VERSION.SDK_INT>=35&&attempt<10){
+     // Give Android time to publish the media FGS state to audio focus AppOps.
+     // Every retry uses the normal permission-checked API; a continuing denial falls back.
+     handler.postDelayed({startPrepared(m,attempt+1)},500)
+   }else playbackFailed("Аудиофокус недоступен")
+ }
  private fun play(name:String,raw:String){
-    fade?.cancel();player?.release();player=null;title=name
-    startForeground(43,notification());publish()
+    wantsPlayback=true;fade?.cancel();player?.release();player=null;title=name
+    startForeground(43,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);publish()
     try {
       val uri=Uri.parse(raw);require(uri.scheme=="content"||uri.scheme=="android.resource"&&uri.authority==packageName)
       val m=MediaPlayer();player=m
       m.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
       m.setDataSource(this,uri)
       m.isLooping=looping&&queue.size<=1
-      m.setOnPreparedListener{if(audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED){gain=0f;applyVolume();it.start();fadeTo(1f);publish()}else{MusicControl.state.value=Playing(error="Аудиофокус недоступен");stopSelf()}}
+      m.setOnPreparedListener{startPrepared(it)}
       m.setOnCompletionListener{if(queue.size>1)next()else stopSelf()}
-      m.setOnErrorListener{_,_,_->MusicControl.state.value=Playing(error="Не удалось воспроизвести файл");stopSelf();true}
+      m.setOnErrorListener{_,_,_->playbackFailed("Не удалось воспроизвести файл");true}
       m.prepareAsync()
-    }catch(e:Exception){MusicControl.state.value=Playing(error="Аудиофайл недоступен");stopSelf()}
+    }catch(e:Exception){playbackFailed("Аудиофайл недоступен")}
  }
  override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int{
   when(i?.action){
-   "play"->{queue=(i.getIntArrayExtra("queue")?:intArrayOf()).filter{it in TrackLibrary.tracks.indices}.toIntArray();at=0;looping=i.getBooleanExtra("repeat",false);play(i.getStringExtra("title")?:"Чайная музыка",i.getStringExtra("uri")?:"")}
+   "play"->{timerCompletion=i.getBooleanExtra("timerCompletion",false);queue=(i.getIntArrayExtra("queue")?:intArrayOf()).filter{it in TrackLibrary.tracks.indices}.toIntArray();at=0;looping=i.getBooleanExtra("repeat",false);play(i.getStringExtra("title")?:"Чайная музыка",i.getStringExtra("uri")?:"")}
    "resume"->resume()
    "pause"->pause()
    "stop"->stopSmooth()
+   "stopTimerMusic"->{if(timerCompletion){pause();stopSelf()}}
    "next"->next()
    "sleep"->{handler.removeCallbacks(sleepAction);val minutes=i.getFloatExtra("value",0f).toInt().coerceIn(0,120);sleepUntil=if(minutes>0)System.currentTimeMillis()+minutes*60000L else 0;if(minutes>0)handler.postDelayed(sleepAction,minutes*60000L);publish()}
    "volume"->{volume=i.getFloatExtra("value",.6f).coerceIn(0f,1f);applyVolume();publish()}

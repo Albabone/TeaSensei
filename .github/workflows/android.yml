@@ -64,6 +64,9 @@ jobs:
           emulator-boot-timeout: 600
           script: |
             adb install -g smoke-apk/*.apk
+            python3 tools/timer_music_smoke.py
+            adb shell pm clear com.teasensei.app
+            adb shell pm grant com.teasensei.app android.permission.POST_NOTIFICATIONS
             python3 tools/device_smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
@@ -71,6 +74,7 @@ jobs:
           name: TeaSensei-device-smoke
           path: |
             device-smoke/
+            timer-music-smoke/
   release:
     if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/feature/custom-gongfu-steeps-1.4.1')
     runs-on: ubuntu-latest

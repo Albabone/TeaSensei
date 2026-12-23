@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +63,19 @@ class MainActivity:ComponentActivity(){
     override fun onNewIntent(intent:Intent){super.onNewIntent(intent);openTimer=intent.getBooleanExtra("timer",false)}
 }
 @Composable private fun TeaApp(vm:TeaModel,openTimer:Boolean,consumed:()->Unit){
+    val ready by vm.storageReady.collectAsState()
+    val recoveryError by vm.storageError.collectAsState()
+    if(!ready){
+        MaterialTheme{
+            Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
+                if(recoveryError)Column(Modifier.padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                    Text("Не удалось восстановить данные. Проверь свободное место и повтори.")
+                    TextButton(onClick={vm.restoreStorage()}){Text("Повторить")}
+                }else CircularProgressIndicator()
+            }
+        }
+        return
+    }
     val c=LocalContext.current;val activity=c as ComponentActivity
     val p=vm.prefs
     val entries by vm.entries.collectAsState()
@@ -177,8 +191,25 @@ class MainActivity:ComponentActivity(){
     Panel{Text(tea.name,style=MaterialTheme.typography.headlineSmall);Text("Проливов: ${s.completed}");Text("Длительность: ${((System.currentTimeMillis()-s.started)/60000).coerceAtLeast(0)} мин");Text("Оценка вкуса: $score/10");Slider(score.toFloat(),{score=it.toInt()},valueRange=1f..10f,steps=8);OutlinedTextField(note,{note=it},label={Text("Вкусовые впечатления и заметки")},modifier=Modifier.fillMaxWidth());Row(verticalAlignment=Alignment.CenterVertically){Checkbox(favorite,{favorite=it});Text("Сохранить любимый рецепт")}}
     val stocks=entries.filter{it.kind=="collection"&&it.title==tea.name&&it.data().optDouble("remaining",0.0)>=r.grams}
     Picker("Списать чай из коллекции?",stock,listOf("Не вычитать")+stocks.map{it.id},{id->if(id=="Не вычитать")id else stocks.firstOrNull{it.id==id}?.let{"${it.data().optString("maker")} · ${it.data().optDouble("remaining")} г"}?:id},{stock=it})
-    Button(onClick={vm.save("journal",tea.name,r.json().put("rating",score).put("note",note).put("completed",s.completed).put("duration",System.currentTimeMillis()-s.started));if(favorite)vm.save("recipe",tea.name,r.json());stocks.firstOrNull{it.id==stock}?.let{e->val j=e.data();j.put("remaining",(j.optDouble("remaining")-r.grams).coerceAtLeast(0.0));vm.save("collection",e.title,j,e.id)};done()},modifier=Modifier.fillMaxWidth()){Text("Сохранить в дневник")}
-    TextButton(onClick=done,modifier=Modifier.fillMaxWidth()){Text("Закончить без записи")}
+    val scope=rememberCoroutineScope()
+    var saving by remember{mutableStateOf(false)}
+    var saveError by rememberSaveable{mutableStateOf("")}
+    BackHandler(enabled=saving){}
+    Button(onClick={
+        if(!saving){
+            saving=true;saveError=""
+            scope.launch{
+                try{
+                    vm.saveCeremony(s,score,note,favorite,stock.takeUnless{it=="Не вычитать"})
+                    done()
+                }catch(e:CancellationException){throw e}
+                catch(_:Exception){saveError="Не удалось сохранить. Проверь остаток чая и свободное место, затем повтори. Церемония не закрыта."}
+                finally{saving=false}
+            }
+        }
+    },enabled=!saving,modifier=Modifier.fillMaxWidth()){Text(if(saving)"Сохранение…" else "Сохранить в дневник")}
+    if(saveError.isNotBlank())Text(saveError,color=MaterialTheme.colorScheme.error)
+    TextButton(onClick=done,enabled=!saving,modifier=Modifier.fillMaxWidth()){Text("Закончить без записи")}
 }
 private fun recommend(teas:List<Tea>,taste:String,body:String,roast:String,entries:List<Entry>,liked:String="",bitterness:String="Любая",method:String="Проливы"):List<Tea> =teas.filter{it.category!="Концентрат"}.sortedByDescending{t->
     val tasteStem=taste.take(4)
@@ -284,9 +315,9 @@ private fun recommend(teas:List<Tea>,taste:String,body:String,roast:String,entri
 @Composable private fun SettingsScreen(vm:TeaModel,theme:String,font:String,onTheme:(String)->Unit,onFont:(String)->Unit){
     val c=LocalContext.current;val p=vm.prefs;val scope=rememberCoroutineScope();var signalMode by remember{mutableStateOf(p.getString("signalMode","Мелодия")!!)};var msg by remember{mutableStateOf("")};var sound by remember{mutableStateOf(p.getBoolean("signal",true))};var vib by remember{mutableStateOf(p.getBoolean("vibrate",true))}
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)scope.launch{msg=runCatching{val data=vm.export();withContext(Dispatchers.IO){c.contentResolver.openOutputStream(uri)?.use{it.write(data.toByteArray())}?:error("Файл недоступен")};"Резервная копия сохранена"}.getOrElse{"Ошибка экспорта"}}}
-    val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{msg=runCatching{val text=withContext(Dispatchers.IO){c.contentResolver.openInputStream(uri)?.bufferedReader()?.use{reader->val b=CharArray(8192);val s=StringBuilder();while(true){val n=reader.read(b);if(n<0)break;s.append(b,0,n);require(s.length<=8_000_000)};s.toString()}?:error("Файл недоступен")}; vm.import(text);"Данные объединены. Перезапусти приложение для применения всех настроек."}.getOrElse{"Некорректная копия или ошибка чтения"}}}
+    val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{msg=runCatching{val text=withContext(Dispatchers.IO){c.contentResolver.openInputStream(uri)?.bufferedReader()?.use{reader->val b=CharArray(8192);val s=StringBuilder();while(true){val n=reader.read(b);if(n<0)break;s.append(b,0,n);require(s.length<=8_000_000)};s.toString()}?:error("Файл недоступен")}; if(vm.import(text))"Данные объединены. Перезапусти приложение для применения всех настроек." else "Данные сохранены. Повтори восстановление настроек."}.getOrElse{"Некорректная копия или ошибка чтения"}}}
     var subsection by rememberSaveable{mutableStateOf("Оформление")}
-    val sections=listOf("Оформление","Звуки и уведомления","Чайная ночь","Резервная копия","О приложении")
+    val sections=listOf("Оформление","Звуки и уведомления","Чайная ночь","Резервная копия","Обновления","О приложении")
     sections.forEach{section->
         TeaLink(section){subsection=if(subsection==section)"" else section}
         if(subsection==section)Panel{
@@ -295,6 +326,18 @@ private fun recommend(teas:List<Tea>,taste:String,body:String,roast:String,entri
                 "Звуки и уведомления"->{Row(verticalAlignment=Alignment.CenterVertically){Text("Звуковой сигнал",Modifier.weight(1f));Switch(sound,{sound=it;p.edit().putBoolean("signal",it).apply()})};Row(verticalAlignment=Alignment.CenterVertically){Text("Вибрация",Modifier.weight(1f));Switch(vib,{vib=it;p.edit().putBoolean("vibrate",it).apply()})};Picker("Тип сигнала",signalMode,listOf("Мелодия","Короткий","Колокольчик","Случайный","Только вибрация","Тишина"),{it}){signalMode=it;p.edit().putString("signalMode",it).apply()};TeaLink("Системные уведомления"){c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,c.packageName))};if(Build.VERSION.SDK_INT>=31)TeaLink("Точные будильники"){runCatching{c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:${c.packageName}")))}};Muted("Громкость уведомлений регулируется Android. Режим «Не беспокоить» соблюдается.")}
                 "Чайная ночь"->{listOf(Triple("effects","Анимация чайника",true),Triple("reducedMotion","Минимум движения",false),Triple("fullNight","Полноэкранный режим",true),Triple("dimNight","Приглушённая яркость",false)).forEach{(key,label,default)->var enabled by remember{mutableStateOf(p.getBoolean(key,default))};Row(verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(enabled,{enabled=it;p.edit().putBoolean(key,it).apply()})}};Muted("Системное уменьшение анимаций учитывается автоматически.")}
                 "Резервная копия"->{PrimaryAction("Экспорт JSON",{export.launch("TeaSensei-backup.json")});OutlinedButton(onClick={import.launch(arrayOf("application/json","text/plain"))},modifier=Modifier.fillMaxWidth()){Text("Импорт JSON (объединить)")};Muted("Фото и аудио не копируются внутрь JSON; их потребуется выбрать снова на другом устройстве.");if(msg.isNotBlank())Text(msg)}
+                "Обновления"->{
+                    val update by vm.updater.state.collectAsState()
+                    val busy=update.phase in listOf(UpdatePhase.CHECKING,UpdatePhase.DOWNLOADING)
+                    Text("Обновление TeaSensei",style=MaterialTheme.typography.headlineSmall)
+                    Muted("Проверка запускается только по твоему нажатию. Остальное приложение работает офлайн.")
+                    PrimaryAction(if(update.phase==UpdatePhase.CHECKING)"Проверяем…" else "Проверить обновления",{vm.updater.check()},enabled=!busy)
+                    update.offer?.let{offer->Text("Доступна версия ${offer.versionName}")}
+                    if(update.phase==UpdatePhase.AVAILABLE||update.phase==UpdatePhase.ERROR&&update.offer!=null)PrimaryAction("Загрузить обновление",{vm.updater.download()})
+                    if(update.phase==UpdatePhase.DOWNLOADING){LinearProgressIndicator(progress={update.percent/100f},modifier=Modifier.fillMaxWidth());Muted("Загрузка: ${update.percent}%")}
+                    if(update.phase==UpdatePhase.READY){PrimaryAction("Установить обновление",{vm.updater.install(c)});Muted("Android попросит подтвердить установку. Если откроется разрешение установки, вернись сюда и нажми кнопку ещё раз.")}
+                    if(update.message.isNotBlank())Text(update.message)
+                }
                 else->{Text("TeaSensei 1.4.1 · Living Editorial",style=MaterialTheme.typography.headlineSmall);Muted("Офлайн · без рекламы");Text("Вкусы и параметры заваривания — ориентиры. Чай содержит кофеин, его содержание зависит от партии и способа приготовления.");Muted("20 оригинальных композиций · CC0 1.0. Шрифты Noto Serif Display и Noto Sans · SIL OFL 1.1. Чайник — оригинальный 3D-рендер. Пиалы — оригинальные фотореалистичные ИИ-иллюстрации.")}
             }
         }
