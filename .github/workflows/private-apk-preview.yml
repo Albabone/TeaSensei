@@ -1,0 +1,32 @@
+name: Private APK preview
+on:
+  push:
+    branches:
+      - build/codex-1.4.1-preview-20261223
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+      - name: Assemble unsigned release for local signing
+        run: |
+          gradle --no-daemon assembleRelease
+          mkdir -p preview
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk preview/TeaSensei-1.4.1-Codex-unsigned.apk
+          cp "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" preview/apksigner.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TeaSensei-Codex-offline-signing
+          path: preview/
