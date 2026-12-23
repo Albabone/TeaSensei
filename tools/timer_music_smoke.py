@@ -26,10 +26,26 @@ def norm(value):
 
 
 def find(label, scroll=True):
-    for attempt in range(18):
-        root = hierarchy()
+    deadline = time.monotonic() + 70
+    attempt = 0
+    while time.monotonic() < deadline:
+        try:
+            root = hierarchy()
+        except (subprocess.SubprocessError, ET.ParseError) as error:
+            print('Waiting for Android UI:', type(error).__name__, flush=True)
+            time.sleep(1)
+            continue
+        nodes = list(root.iter('node'))
+        if any("Quickstep isn't responding" in (node.get('text') or '') for node in nodes):
+            for node in nodes:
+                if norm(node.get('text')) == 'Close app':
+                    box = [int(x) for x in re.findall(r'\d+', node.get('bounds', ''))]
+                    adb('shell', 'input', 'tap', str((box[0]+box[2])//2), str((box[1]+box[3])//2))
+                    adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
+                    break
+            continue
         for node in root.iter('node'):
-            if norm(label) in (norm(node.get('text')), norm(node.get('content-desc'))):
+            if norm(label) in (norm(node.get('text')), norm(node.get('content-desc'))) or (node.get('clickable') == 'true' and norm(label) in norm(node.get('text'))):
                 box = [int(x) for x in re.findall(r'\d+', node.get('bounds', ''))]
                 if len(box) == 4 and box[2] > box[0] and box[3] > box[1]:
                     return node, box
@@ -39,10 +55,11 @@ def find(label, scroll=True):
                     box = [int(x) for x in re.findall(r'\d+', node.get('bounds', ''))]
                     x = (box[0] + box[2]) // 2
                     high, low = box[1] + (box[3]-box[1])//5, box[3] - (box[3]-box[1])//5
-                    start, end = (low, high) if attempt < 9 else (high, low)
+                    start, end = (low, high) if attempt % 14 < 7 else (high, low)
                     adb('shell', 'input', 'swipe', str(x), str(start), str(x), str(end), '250')
                     break
         time.sleep(.5)
+        attempt += 1
     raise RuntimeError('Missing ' + label)
 
 
@@ -68,6 +85,7 @@ OUT.mkdir(exist_ok=True)
 try:
     adb('shell', 'input', 'keyevent', '82')
     adb('shell', 'am', 'force-stop', 'com.android.launcher3')
+    adb('shell', 'appops', 'set', PACKAGE, 'SCHEDULE_EXACT_ALARM', 'allow')
     adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
     find('Tea time', scroll=False)
     tap('Начать чаепитие'); tap('Продолжить'); tap('Гайвань')
@@ -81,11 +99,14 @@ try:
     find('Музыка после таймера'); snapshot('03-with-music')
     tap('Начать'); time.sleep(1)
     assert not has_music_service(), 'Music started during countdown'
+    adb('shell', 'input', 'keyevent', '3')
     time.sleep(13)
+    adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
     find('Чай готов.')
     assert has_music_service(), 'Completion did not start music service'
     sessions = adb('shell', 'dumpsys', 'media_session').decode(errors='replace')
     assert 'TeaSensei' in sessions, 'MediaSession not published'
+    assert re.search(r'state=3\b', sessions), 'MediaPlayer is not actually playing'
     snapshot('04-musical-completed')
     tap('Следующий пролив'); tap('Начать'); time.sleep(2)
     assert not has_music_service(), 'Timer music continued into the next countdown'
