@@ -103,10 +103,14 @@ try:
     time.sleep(13)
     adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
     find('Чай готов.')
-    assert has_music_service(), 'Completion did not start music service'
-    sessions = adb('shell', 'dumpsys', 'media_session').decode(errors='replace')
-    assert 'TeaSensei' in sessions, 'MediaSession not published'
-    assert re.search(r'state=3\b', sessions), 'MediaPlayer is not actually playing'
+    playing = False
+    for _ in range(24):
+        sessions = adb('shell', 'dumpsys', 'media_session').decode(errors='replace')
+        if has_music_service() and 'TeaSensei' in sessions and re.search(r'state=(?:PLAYING\()?3\b', sessions):
+            playing = True
+            break
+        time.sleep(.5)
+    assert playing, 'Completion did not start actual music playback'
     snapshot('04-musical-completed')
     tap('Следующий пролив'); tap('Начать'); time.sleep(2)
     assert not has_music_service(), 'Timer music continued into the next countdown'
@@ -123,5 +127,8 @@ finally:
     try:
         snapshot('last-frame')
         (OUT / 'logcat.txt').write_bytes(adb('logcat', '-d', '-t', '1500'))
+        (OUT / 'audio-appops.txt').write_bytes(adb('shell', 'cmd', 'appops', 'get', PACKAGE, 'TAKE_AUDIO_FOCUS'))
+        (OUT / 'media-session.txt').write_bytes(adb('shell', 'dumpsys', 'media_session'))
+        (OUT / 'services.txt').write_bytes(adb('shell', 'dumpsys', 'activity', 'services', PACKAGE))
     except subprocess.SubprocessError:
         pass

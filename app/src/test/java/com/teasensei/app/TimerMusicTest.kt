@@ -105,4 +105,17 @@ class TimerMusicTest {
         assertFalse(context.getSharedPreferences("settings",0).getBoolean("timerMusic",true))
         assertEquals("stopTimerMusic",shadowOf(context).nextStartedService!!.action)
     }
+    @Test fun asynchronousPlaybackFailureRestoresSignalOnlyForCompletedTimer(){
+        enable();due();TeaClock.finishIfDue(context)
+        val manager=context.getSystemService(NotificationManager::class.java)
+        val silent=shadowOf(manager).allNotifications.single()
+        assertNull(manager.getNotificationChannel(silent.channelId).sound)
+        TeaClock.musicFailed(context)
+        val fallback=shadowOf(manager).allNotifications.single()
+        assertNotNull(manager.getNotificationChannel(fallback.channelId).sound)
+        manager.cancelAll()
+        TeaClock.begin(context,recipe)
+        TeaClock.musicFailed(context)
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
+    }
 }

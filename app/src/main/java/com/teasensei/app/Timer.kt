@@ -80,6 +80,10 @@ object TeaClock {
     }
     fun end(c:Context){finishIfDue(c);val s=read(c);cancel(c);save(c,s.copy(remaining=s.left(),deadline=0,paused=false))}
     fun stop(c:Context){cancel(c);prefs(c).edit().clear().commit()}
+    fun musicFailed(c:Context){
+        val s=read(c)
+        if(s.finished&&System.currentTimeMillis()-s.finishedAt in 0L..30_000L)notify(c,s,false)
+    }
     private fun notify(c:Context,s:ClockState,musicStarted:Boolean){
         if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
         val p=c.getSharedPreferences("settings",0); val mode=p.getString("signalMode","Мелодия")?:"Мелодия";val sound=!musicStarted&&p.getBoolean("signal",true)&&mode !in listOf("Только вибрация","Тишина");val vibrate=p.getBoolean("vibrate",true)&&mode!="Тишина"

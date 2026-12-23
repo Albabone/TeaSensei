@@ -317,7 +317,7 @@ private fun recommend(teas:List<Tea>,taste:String,body:String,roast:String,entri
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)scope.launch{msg=runCatching{val data=vm.export();withContext(Dispatchers.IO){c.contentResolver.openOutputStream(uri)?.use{it.write(data.toByteArray())}?:error("Файл недоступен")};"Резервная копия сохранена"}.getOrElse{"Ошибка экспорта"}}}
     val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{msg=runCatching{val text=withContext(Dispatchers.IO){c.contentResolver.openInputStream(uri)?.bufferedReader()?.use{reader->val b=CharArray(8192);val s=StringBuilder();while(true){val n=reader.read(b);if(n<0)break;s.append(b,0,n);require(s.length<=8_000_000)};s.toString()}?:error("Файл недоступен")}; if(vm.import(text))"Данные объединены. Перезапусти приложение для применения всех настроек." else "Данные сохранены. Повтори восстановление настроек."}.getOrElse{"Некорректная копия или ошибка чтения"}}}
     var subsection by rememberSaveable{mutableStateOf("Оформление")}
-    val sections=listOf("Оформление","Звуки и уведомления","Чайная ночь","Резервная копия","О приложении")
+    val sections=listOf("Оформление","Звуки и уведомления","Чайная ночь","Резервная копия","Обновления","О приложении")
     sections.forEach{section->
         TeaLink(section){subsection=if(subsection==section)"" else section}
         if(subsection==section)Panel{
@@ -326,6 +326,18 @@ private fun recommend(teas:List<Tea>,taste:String,body:String,roast:String,entri
                 "Звуки и уведомления"->{Row(verticalAlignment=Alignment.CenterVertically){Text("Звуковой сигнал",Modifier.weight(1f));Switch(sound,{sound=it;p.edit().putBoolean("signal",it).apply()})};Row(verticalAlignment=Alignment.CenterVertically){Text("Вибрация",Modifier.weight(1f));Switch(vib,{vib=it;p.edit().putBoolean("vibrate",it).apply()})};Picker("Тип сигнала",signalMode,listOf("Мелодия","Короткий","Колокольчик","Случайный","Только вибрация","Тишина"),{it}){signalMode=it;p.edit().putString("signalMode",it).apply()};TeaLink("Системные уведомления"){c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,c.packageName))};if(Build.VERSION.SDK_INT>=31)TeaLink("Точные будильники"){runCatching{c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:${c.packageName}")))}};Muted("Громкость уведомлений регулируется Android. Режим «Не беспокоить» соблюдается.")}
                 "Чайная ночь"->{listOf(Triple("effects","Анимация чайника",true),Triple("reducedMotion","Минимум движения",false),Triple("fullNight","Полноэкранный режим",true),Triple("dimNight","Приглушённая яркость",false)).forEach{(key,label,default)->var enabled by remember{mutableStateOf(p.getBoolean(key,default))};Row(verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(enabled,{enabled=it;p.edit().putBoolean(key,it).apply()})}};Muted("Системное уменьшение анимаций учитывается автоматически.")}
                 "Резервная копия"->{PrimaryAction("Экспорт JSON",{export.launch("TeaSensei-backup.json")});OutlinedButton(onClick={import.launch(arrayOf("application/json","text/plain"))},modifier=Modifier.fillMaxWidth()){Text("Импорт JSON (объединить)")};Muted("Фото и аудио не копируются внутрь JSON; их потребуется выбрать снова на другом устройстве.");if(msg.isNotBlank())Text(msg)}
+                "Обновления"->{
+                    val update by vm.updater.state.collectAsState()
+                    val busy=update.phase in listOf(UpdatePhase.CHECKING,UpdatePhase.DOWNLOADING)
+                    Text("Обновление TeaSensei",style=MaterialTheme.typography.headlineSmall)
+                    Muted("Проверка запускается только по твоему нажатию. Остальное приложение работает офлайн.")
+                    PrimaryAction(if(update.phase==UpdatePhase.CHECKING)"Проверяем…" else "Проверить обновления",{vm.updater.check()},enabled=!busy)
+                    update.offer?.let{offer->Text("Доступна версия ${offer.versionName}")}
+                    if(update.phase==UpdatePhase.AVAILABLE||update.phase==UpdatePhase.ERROR&&update.offer!=null)PrimaryAction("Загрузить обновление",{vm.updater.download()})
+                    if(update.phase==UpdatePhase.DOWNLOADING){LinearProgressIndicator(progress={update.percent/100f},modifier=Modifier.fillMaxWidth());Muted("Загрузка: ${update.percent}%")}
+                    if(update.phase==UpdatePhase.READY){PrimaryAction("Установить обновление",{vm.updater.install(c)});Muted("Android попросит подтвердить установку. Если откроется разрешение установки, вернись сюда и нажми кнопку ещё раз.")}
+                    if(update.message.isNotBlank())Text(update.message)
+                }
                 else->{Text("TeaSensei 1.4.1 · Living Editorial",style=MaterialTheme.typography.headlineSmall);Muted("Офлайн · без рекламы");Text("Вкусы и параметры заваривания — ориентиры. Чай содержит кофеин, его содержание зависит от партии и способа приготовления.");Muted("20 оригинальных композиций · CC0 1.0. Шрифты Noto Serif Display и Noto Sans · SIL OFL 1.1. Чайник — оригинальный 3D-рендер. Пиалы — оригинальные фотореалистичные ИИ-иллюстрации.")}
             }
         }

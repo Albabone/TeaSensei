@@ -140,6 +140,7 @@ class TeaModel(app:Application):AndroidViewModel(app){
     private val db=Room.databaseBuilder(app,TeaDB::class.java,"tea.db").build()
     private val dao=db.entries()
     private val storage=TeaStorage(db,prefs)
+    internal val updater=AppUpdater(app,viewModelScope)
     val storageReady=MutableStateFlow(false)
     val storageError=MutableStateFlow(false)
     val entries=dao.observe().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
