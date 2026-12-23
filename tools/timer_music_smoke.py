@@ -1,0 +1,106 @@
+"""Timer music and journal smoke on a disposable CI emulator, never an owner's phone."""
+import os
+import pathlib
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+PACKAGE = 'com.teasensei.app'
+OUT = pathlib.Path('timer-music-smoke')
+
+
+def adb(*args):
+    return subprocess.check_output(['adb', *args], stderr=subprocess.STDOUT, timeout=30)
+
+
+def hierarchy():
+    adb('shell', 'uiautomator', 'dump', '/sdcard/timer-music-smoke.xml')
+    data = adb('shell', 'cat', '/sdcard/timer-music-smoke.xml')
+    (OUT / 'hierarchy.xml').write_bytes(data)
+    return ET.fromstring(data)
+
+
+def norm(value):
+    return ' '.join((value or '').split())
+
+
+def find(label, scroll=True):
+    for attempt in range(18):
+        root = hierarchy()
+        for node in root.iter('node'):
+            if norm(label) in (norm(node.get('text')), norm(node.get('content-desc'))):
+                box = [int(x) for x in re.findall(r'\d+', node.get('bounds', ''))]
+                if len(box) == 4 and box[2] > box[0] and box[3] > box[1]:
+                    return node, box
+        if scroll:
+            for node in root.iter('node'):
+                if node.get('scrollable') == 'true':
+                    box = [int(x) for x in re.findall(r'\d+', node.get('bounds', ''))]
+                    x = (box[0] + box[2]) // 2
+                    high, low = box[1] + (box[3]-box[1])//5, box[3] - (box[3]-box[1])//5
+                    start, end = (low, high) if attempt < 9 else (high, low)
+                    adb('shell', 'input', 'swipe', str(x), str(start), str(x), str(end), '250')
+                    break
+        time.sleep(.5)
+    raise RuntimeError('Missing ' + label)
+
+
+def tap(label):
+    _, box = find(label)
+    adb('shell', 'input', 'tap', str((box[0]+box[2])//2), str((box[1]+box[3])//2))
+    time.sleep(.6)
+    print('Tapped:', label, flush=True)
+
+
+def snapshot(name):
+    (OUT / (name + '.png')).write_bytes(adb('exec-out', 'screencap', '-p'))
+
+
+def has_music_service():
+    return 'MusicService' in adb('shell', 'dumpsys', 'activity', 'services', PACKAGE).decode(errors='replace')
+
+
+if os.environ.get('CI') != 'true' or adb('shell', 'getprop', 'ro.kernel.qemu').strip() != b'1':
+    raise RuntimeError('This test requires a disposable CI Android emulator')
+
+OUT.mkdir(exist_ok=True)
+try:
+    adb('shell', 'input', 'keyevent', '82')
+    adb('shell', 'am', 'force-stop', 'com.android.launcher3')
+    adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
+    find('Tea time', scroll=False)
+    tap('Начать чаепитие'); tap('Продолжить'); tap('Гайвань')
+    tap('Начать чаепитие'); tap('Готово')
+    tap('Без музыки'); snapshot('01-without-music')
+    tap('Начать'); time.sleep(12)
+    find('Чай готов.')
+    assert not has_music_service(), 'Usual timer unexpectedly started music'
+    snapshot('02-usual-completed')
+    tap('Следующий пролив'); tap('С музыкой')
+    find('Музыка после таймера'); snapshot('03-with-music')
+    tap('Начать'); time.sleep(1)
+    assert not has_music_service(), 'Music started during countdown'
+    time.sleep(13)
+    find('Чай готов.')
+    assert has_music_service(), 'Completion did not start music service'
+    sessions = adb('shell', 'dumpsys', 'media_session').decode(errors='replace')
+    assert 'TeaSensei' in sessions, 'MediaSession not published'
+    snapshot('04-musical-completed')
+    tap('Следующий пролив'); tap('Начать'); time.sleep(2)
+    assert not has_music_service(), 'Timer music continued into the next countdown'
+    tap('Настройки церемонии'); tap('Завершить чаепитие'); tap('Завершить')
+    tap('Сохранить в дневник'); find('Дневник')
+    snapshot('05-journal')
+    adb('shell', 'am', 'force-stop', PACKAGE)
+    adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
+    find('Tea time', scroll=False); tap('Профиль')
+    find('1 чаепитий · 0 чаёв в коллекции')
+    snapshot('06-saved-after-restart')
+    print('Timer music and journal smoke passed', flush=True)
+finally:
+    try:
+        snapshot('last-frame')
+        (OUT / 'logcat.txt').write_bytes(adb('logcat', '-d', '-t', '1500'))
+    except subprocess.SubprocessError:
+        pass

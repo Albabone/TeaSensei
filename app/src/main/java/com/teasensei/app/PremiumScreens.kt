@@ -250,6 +250,8 @@ import kotlin.math.*
     val timerStyle=TimerStyle.from(style)
     var taste by rememberSaveable{mutableStateOf(false)}
     var endConfirm by rememberSaveable{mutableStateOf(false)}
+    var timerMusic by remember{mutableStateOf(prefs.getBoolean("timerMusic",false))}
+    var completionTrack by remember{mutableIntStateOf(prefs.getInt("track",0).coerceIn(TrackLibrary.tracks.indices))}
     val motion=prefs.getBoolean("effects",true)&&!prefs.getBoolean("reducedMotion",false)&&ValueAnimator.areAnimatorsEnabled()&&!focus
     LaunchedEffect(s.deadline,s.finishedAt){
         (c as ComponentActivity).lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
@@ -293,6 +295,14 @@ import kotlin.math.*
         if(prefs.getBoolean("vibrate",true))view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         when{!s.prepared->TeaClock.prepare(c);s.finished->{if(!TeaClock.next(c))onFinish()};s.running->TeaClock.pause(c);else->TeaClock.start(c)};refresh()
     },enabled=phase!=CeremonyPhase.POURING||!motion)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        FilterChip(selected=timerMusic,onClick={timerMusic=true;prefs.edit().putBoolean("timerMusic",true).apply()},label={Text("С музыкой")},modifier=Modifier.weight(1f))
+        FilterChip(selected=!timerMusic,onClick={timerMusic=false;prefs.edit().putBoolean("timerMusic",false).apply()},label={Text("Без музыки")},modifier=Modifier.weight(1f))
+    }
+    if(timerMusic){
+        Picker("Музыка после таймера",completionTrack,TrackLibrary.tracks.indices.toList(),{TrackLibrary.tracks[it].title}){completionTrack=it;prefs.edit().putInt("track",it).apply()}
+        Muted(if(!prefs.getBoolean("signal",true)||prefs.getString("signalMode","Мелодия") in listOf("Тишина","Только вибрация"))"Звук отключён в настройках." else "Мелодия начнётся только после окончания отсчёта.")
+    }
     if(r.method==Method.GONGFU&&s.index>0){
         TextButton(onClick={TeaClock.previous(c);refresh()},enabled=!s.running&&(phase!=CeremonyPhase.POURING||!motion),modifier=Modifier.fillMaxWidth()){
             Icon(Icons.Filled.KeyboardArrowLeft,null);Text("Предыдущий пролив")

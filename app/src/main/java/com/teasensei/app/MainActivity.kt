@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +63,19 @@ class MainActivity:ComponentActivity(){
     override fun onNewIntent(intent:Intent){super.onNewIntent(intent);openTimer=intent.getBooleanExtra("timer",false)}
 }
 @Composable private fun TeaApp(vm:TeaModel,openTimer:Boolean,consumed:()->Unit){
+    val ready by vm.storageReady.collectAsState()
+    val recoveryError by vm.storageError.collectAsState()
+    if(!ready){
+        MaterialTheme{
+            Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
+                if(recoveryError)Column(Modifier.padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                    Text("Не удалось восстановить данные. Проверь свободное место и повтори.")
+                    TextButton(onClick={vm.restoreStorage()}){Text("Повторить")}
+                }else CircularProgressIndicator()
+            }
+        }
+        return
+    }
     val c=LocalContext.current;val activity=c as ComponentActivity
     val p=vm.prefs
     val entries by vm.entries.collectAsState()
@@ -177,8 +191,25 @@ class MainActivity:ComponentActivity(){
     Panel{Text(tea.name,style=MaterialTheme.typography.headlineSmall);Text("Проливов: ${s.completed}");Text("Длительность: ${((System.currentTimeMillis()-s.started)/60000).coerceAtLeast(0)} мин");Text("Оценка вкуса: $score/10");Slider(score.toFloat(),{score=it.toInt()},valueRange=1f..10f,steps=8);OutlinedTextField(note,{note=it},label={Text("Вкусовые впечатления и заметки")},modifier=Modifier.fillMaxWidth());Row(verticalAlignment=Alignment.CenterVertically){Checkbox(favorite,{favorite=it});Text("Сохранить любимый рецепт")}}
     val stocks=entries.filter{it.kind=="collection"&&it.title==tea.name&&it.data().optDouble("remaining",0.0)>=r.grams}
     Picker("Списать чай из коллекции?",stock,listOf("Не вычитать")+stocks.map{it.id},{id->if(id=="Не вычитать")id else stocks.firstOrNull{it.id==id}?.let{"${it.data().optString("maker")} · ${it.data().optDouble("remaining")} г"}?:id},{stock=it})
-    Button(onClick={vm.save("journal",tea.name,r.json().put("rating",score).put("note",note).put("completed",s.completed).put("duration",System.currentTimeMillis()-s.started));if(favorite)vm.save("recipe",tea.name,r.json());stocks.firstOrNull{it.id==stock}?.let{e->val j=e.data();j.put("remaining",(j.optDouble("remaining")-r.grams).coerceAtLeast(0.0));vm.save("collection",e.title,j,e.id)};done()},modifier=Modifier.fillMaxWidth()){Text("Сохранить в дневник")}
-    TextButton(onClick=done,modifier=Modifier.fillMaxWidth()){Text("Закончить без записи")}
+    val scope=rememberCoroutineScope()
+    var saving by remember{mutableStateOf(false)}
+    var saveError by rememberSaveable{mutableStateOf("")}
+    BackHandler(enabled=saving){}
+    Button(onClick={
+        if(!saving){
+            saving=true;saveError=""
+            scope.launch{
+                try{
+                    vm.saveCeremony(s,score,note,favorite,stock.takeUnless{it=="Не вычитать"})
+                    done()
+                }catch(e:CancellationException){throw e}
+                catch(_:Exception){saveError="Не удалось сохранить. Проверь остаток чая и свободное место, затем повтори. Церемония не закрыта."}
+                finally{saving=false}
+            }
+        }
+    },enabled=!saving,modifier=Modifier.fillMaxWidth()){Text(if(saving)"Сохранение…" else "Сохранить в дневник")}
+    if(saveError.isNotBlank())Text(saveError,color=MaterialTheme.colorScheme.error)
+    TextButton(onClick=done,enabled=!saving,modifier=Modifier.fillMaxWidth()){Text("Закончить без записи")}
 }
 private fun recommend(teas:List<Tea>,taste:String,body:String,roast:String,entries:List<Entry>,liked:String="",bitterness:String="Любая",method:String="Проливы"):List<Tea> =teas.filter{it.category!="Концентрат"}.sortedByDescending{t->
     val tasteStem=taste.take(4)
@@ -284,7 +315,7 @@ private fun recommend(teas:List<Tea>,taste:String,body:String,roast:String,entri
 @Composable private fun SettingsScreen(vm:TeaModel,theme:String,font:String,onTheme:(String)->Unit,onFont:(String)->Unit){
     val c=LocalContext.current;val p=vm.prefs;val scope=rememberCoroutineScope();var signalMode by remember{mutableStateOf(p.getString("signalMode","Мелодия")!!)};var msg by remember{mutableStateOf("")};var sound by remember{mutableStateOf(p.getBoolean("signal",true))};var vib by remember{mutableStateOf(p.getBoolean("vibrate",true))}
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)scope.launch{msg=runCatching{val data=vm.export();withContext(Dispatchers.IO){c.contentResolver.openOutputStream(uri)?.use{it.write(data.toByteArray())}?:error("Файл недоступен")};"Резервная копия сохранена"}.getOrElse{"Ошибка экспорта"}}}
-    val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{msg=runCatching{val text=withContext(Dispatchers.IO){c.contentResolver.openInputStream(uri)?.bufferedReader()?.use{reader->val b=CharArray(8192);val s=StringBuilder();while(true){val n=reader.read(b);if(n<0)break;s.append(b,0,n);require(s.length<=8_000_000)};s.toString()}?:error("Файл недоступен")}; vm.import(text);"Данные объединены. Перезапусти приложение для применения всех настроек."}.getOrElse{"Некорректная копия или ошибка чтения"}}}
+    val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{msg=runCatching{val text=withContext(Dispatchers.IO){c.contentResolver.openInputStream(uri)?.bufferedReader()?.use{reader->val b=CharArray(8192);val s=StringBuilder();while(true){val n=reader.read(b);if(n<0)break;s.append(b,0,n);require(s.length<=8_000_000)};s.toString()}?:error("Файл недоступен")}; if(vm.import(text))"Данные объединены. Перезапусти приложение для применения всех настроек." else "Данные сохранены. Повтори восстановление настроек."}.getOrElse{"Некорректная копия или ошибка чтения"}}}
     var subsection by rememberSaveable{mutableStateOf("Оформление")}
     val sections=listOf("Оформление","Звуки и уведомления","Чайная ночь","Резервная копия","О приложении")
     sections.forEach{section->

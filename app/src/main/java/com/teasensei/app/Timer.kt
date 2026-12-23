@@ -58,7 +58,7 @@ object TeaClock {
     fun restore(c:Context){val s=read(c);if(s.running&&!finishIfDue(c))schedule(c,s)}
     fun begin(c:Context,r:Recipe){cancel(c);save(c,ClockState(r,0,r.times.first()*1000L,0,System.currentTimeMillis(),0,false,prepared=false))}
     fun prepare(c:Context){val s=read(c);if(s.recipe!=null&&!s.running)save(c,s.copy(prepared=true))}
-    fun start(c:Context){ val s=read(c);if(s.recipe==null||s.running||s.finished||!s.prepared)return;val n=s.copy(deadline=System.currentTimeMillis()+s.remaining.coerceAtLeast(1000),finished=false,paused=false,finishedAt=0);save(c,n);schedule(c,n)}
+    fun start(c:Context){ val s=read(c);if(s.recipe==null||s.running||s.finished||!s.prepared)return;TimerMusic.stopForCountdown(c);val n=s.copy(deadline=System.currentTimeMillis()+s.remaining.coerceAtLeast(1000),finished=false,paused=false,finishedAt=0);save(c,n);schedule(c,n)}
     fun pause(c:Context){val s=read(c);if(!s.running||finishIfDue(c))return;cancel(c);save(c,s.copy(remaining=s.left(),deadline=0,paused=true))}
     fun reset(c:Context){val s=read(c);val r=s.recipe?:return;if(s.finished)return;cancel(c);save(c,s.copy(remaining=r.times[s.index]*1000L,deadline=0,finished=false,paused=false,finishedAt=0))}
     fun adjust(c:Context,delta:Int){val s=read(c); val r=s.recipe?:return;if(s.finished||finishIfDue(c))return;val rem=(s.left()+delta*1000L).coerceIn(1000,3600000);val n=s.copy(recipe=r.copy(times=r.times.mapIndexed{ i,v->if(i==s.index)(v+delta).coerceIn(1,3600) else v},autoPours=false),remaining=rem,deadline=if(s.running)System.currentTimeMillis()+rem else 0,finished=false);save(c,n);schedule(c,n)}
@@ -73,13 +73,15 @@ object TeaClock {
     @Synchronized fun finishIfDue(c:Context):Boolean {
         val s=read(c);if(!s.running||s.left()>0)return false
         cancel(c);save(c,s.complete(System.currentTimeMillis()))
-        notify(c,s);return true
+        // A late app restore must not unexpectedly start a full song minutes later.
+        val musicStarted=System.currentTimeMillis()-s.deadline in 0..30_000 && TimerMusic.playAfterTimer(c)
+        notify(c,s,musicStarted);return true
     }
     fun end(c:Context){finishIfDue(c);val s=read(c);cancel(c);save(c,s.copy(remaining=s.left(),deadline=0,paused=false))}
     fun stop(c:Context){cancel(c);prefs(c).edit().clear().commit()}
-    private fun notify(c:Context,s:ClockState){
+    private fun notify(c:Context,s:ClockState,musicStarted:Boolean){
         if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
-        val p=c.getSharedPreferences("settings",0); val mode=p.getString("signalMode","Мелодия")?:"Мелодия";val sound=p.getBoolean("signal",true)&&mode !in listOf("Только вибрация","Тишина");val vibrate=p.getBoolean("vibrate",true)&&mode!="Тишина"
+        val p=c.getSharedPreferences("settings",0); val mode=p.getString("signalMode","Мелодия")?:"Мелодия";val sound=!musicStarted&&p.getBoolean("signal",true)&&mode !in listOf("Только вибрация","Тишина");val vibrate=p.getBoolean("vibrate",true)&&mode!="Тишина"
         val ids=TrackLibrary.tracks;val idx=if(mode=="Случайный"||p.getBoolean("random",false))ids.indices.random() else p.getInt("track",0).coerceIn(ids.indices)
         val signalId=when(mode){"Короткий"->R.raw.short_chime;"Колокольчик"->R.raw.bell_chime;else->ids[idx].signal}
         val channelId=if(mode=="Мелодия")"tea_finish_${sound}_${vibrate}_${if(sound)idx else 0}" else "tea_finish_${sound}_${vibrate}_${mode.hashCode()}_${if(sound)idx else 0}"

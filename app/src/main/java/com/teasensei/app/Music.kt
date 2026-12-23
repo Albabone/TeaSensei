@@ -46,13 +46,28 @@ object TrackLibrary {
  )
 }
 
-data class Playing(val title:String="",val playing:Boolean=false,val volume:Float=.6f,val error:String="",val sleepUntil:Long=0,val position:Long=0,val duration:Long=0)
+data class Playing(val title:String="",val playing:Boolean=false,val volume:Float=.6f,val error:String="",val sleepUntil:Long=0,val position:Long=0,val duration:Long=0,val timerCompletion:Boolean=false)
 object MusicControl {
  val state=MutableStateFlow(Playing())
  var onTimerSignal:(()->Unit)?=null
- fun send(c:Context,action:String,title:String="",uri:String="",value:Float=.6f,repeat:Boolean=false,queue:IntArray=intArrayOf()){
-   val i=Intent(c,MusicService::class.java).setAction(action).putExtra("title",title).putExtra("uri",uri).putExtra("value",value).putExtra("repeat",repeat).putExtra("queue",queue)
+ fun send(c:Context,action:String,title:String="",uri:String="",value:Float=.6f,repeat:Boolean=false,queue:IntArray=intArrayOf(),timerCompletion:Boolean=false){
+   val i=Intent(c,MusicService::class.java).setAction(action).putExtra("title",title).putExtra("uri",uri).putExtra("value",value).putExtra("repeat",repeat).putExtra("queue",queue).putExtra("timerCompletion",timerCompletion)
    if(action=="play")c.startForegroundService(i) else if(state.value.title.isNotBlank())c.startService(i)
+ }
+}
+internal object TimerMusic {
+ fun playAfterTimer(c:Context):Boolean {
+   val prefs=c.getSharedPreferences("settings",0)
+   if(!prefs.getBoolean("timerMusic",false)||!prefs.getBoolean("signal",true)||prefs.getString("signalMode","Мелодия") in listOf("Тишина","Только вибрация"))return false
+   val index=if(prefs.getBoolean("random",false))TrackLibrary.tracks.indices.random()else prefs.getInt("track",0).coerceIn(TrackLibrary.tracks.indices)
+   val track=TrackLibrary.tracks[index]
+   return try{
+     MusicControl.send(c,"play",track.title,"android.resource://${c.packageName}/${track.raw}",timerCompletion=true)
+     true
+   }catch(_:IllegalStateException){false}catch(_:SecurityException){false}
+ }
+ fun stopForCountdown(c:Context){
+   if(MusicControl.state.value.timerCompletion)MusicControl.send(c,"stopTimerMusic")
  }
 }
 class MusicService:Service(){
@@ -71,6 +86,7 @@ class MusicService:Service(){
  private var resumeAfterFocus=false
  private var destroyed=false
  private var sleepUntil=0L
+ private var timerCompletion=false
  private val sleepAction=Runnable{sleepUntil=0;stopSmooth()}
  override fun onBind(i:Intent?):IBinder?=null
  override fun onCreate(){
@@ -97,7 +113,7 @@ class MusicService:Service(){
   handler.post(progressTick)
  }
  private val progressTick=object:Runnable{override fun run(){if(destroyed)return;if(isPlaying())MusicControl.state.value=stateSnapshot();handler.postDelayed(this,if(isPlaying())500 else 1200)}}
- private fun stateSnapshot():Playing=Playing(title,isPlaying(),volume,sleepUntil=sleepUntil,position=runCatching{player?.currentPosition?.toLong()?:0L}.getOrDefault(0L),duration=runCatching{player?.duration?.toLong()?:0L}.getOrDefault(0L).coerceAtLeast(0))
+ private fun stateSnapshot():Playing=Playing(title,isPlaying(),volume,sleepUntil=sleepUntil,position=runCatching{player?.currentPosition?.toLong()?:0L}.getOrDefault(0L),duration=runCatching{player?.duration?.toLong()?:0L}.getOrDefault(0L).coerceAtLeast(0),timerCompletion=timerCompletion)
  private fun isPlaying()=runCatching{player?.isPlaying==true}.getOrDefault(false)
  private fun action(a:String)=PendingIntent.getService(this,a.hashCode(),Intent(this,MusicService::class.java).setAction(a),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
  private fun notification():Notification {
@@ -144,10 +160,11 @@ class MusicService:Service(){
  }
  override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int{
   when(i?.action){
-   "play"->{queue=(i.getIntArrayExtra("queue")?:intArrayOf()).filter{it in TrackLibrary.tracks.indices}.toIntArray();at=0;looping=i.getBooleanExtra("repeat",false);play(i.getStringExtra("title")?:"Чайная музыка",i.getStringExtra("uri")?:"")}
+   "play"->{timerCompletion=i.getBooleanExtra("timerCompletion",false);queue=(i.getIntArrayExtra("queue")?:intArrayOf()).filter{it in TrackLibrary.tracks.indices}.toIntArray();at=0;looping=i.getBooleanExtra("repeat",false);play(i.getStringExtra("title")?:"Чайная музыка",i.getStringExtra("uri")?:"")}
    "resume"->resume()
    "pause"->pause()
    "stop"->stopSmooth()
+   "stopTimerMusic"->{if(timerCompletion){pause();stopSelf()}}
    "next"->next()
    "sleep"->{handler.removeCallbacks(sleepAction);val minutes=i.getFloatExtra("value",0f).toInt().coerceIn(0,120);sleepUntil=if(minutes>0)System.currentTimeMillis()+minutes*60000L else 0;if(minutes>0)handler.postDelayed(sleepAction,minutes*60000L);publish()}
    "volume"->{volume=i.getFloatExtra("value",.6f).coerceIn(0f,1f);applyVolume();publish()}
