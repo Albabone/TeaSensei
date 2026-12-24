@@ -51,14 +51,10 @@ def relaunch():
     adb('shell','am','force-stop',PACKAGE)
     adb('shell','am','start','-W','-n',PACKAGE+'/.MainActivity');time.sleep(2)
 def swipe(up=True):
-    # wm size reports the natural display orientation, even after rotation.
-    # Use the visible scroll container, falling back to the current framebuffer.
-    w,h=struct.unpack('>II',adb('exec-out','screencap','-p')[16:24])
-    x0,y0,x1,y1=0,0,w,h
-    for node in tree().iter('node'):
-        b=bounds(node)
-        if node.get('scrollable')=='true' and len(b)==4 and b[2]>b[0] and b[3]>b[1]:
-            x0,y0,x1,y1=b;break
+    root=tree()
+    boxes=[bounds(n) for n in root.iter('node') if n.get('scrollable')=='true']
+    boxes.extend(bounds(n) for n in root.iter('node') if n.get('package')==PACKAGE)
+    x0,y0,x1,y1=next(b for b in boxes if len(b)==4 and b[2]>b[0] and b[3]>b[1])
     x=(x0+x1)//2
     top=y0+int((y1-y0)*.20);bottom=y0+int((y1-y0)*.80)
     start,end=(bottom,top) if up else (top,bottom)
@@ -81,8 +77,8 @@ def try_overlay(name):
     adb('shell','cmd','overlay','enable-exclusive','--category',name);time.sleep(2);return True
 try:
     adb('shell','input','keyevent','82')
-    # Avoid a Quickstep ANR during provisioning on CI; this is a fresh disposable emulator.
-    adb('shell','am','force-stop','com.android.launcher3')
+    adb('shell','settings','put','global','animator_duration_scale','0')
+    adb('shell','wm','dismiss-keyguard')
     relaunch()
     check_home('01-home')
     tap('Чай');find('Каталог чая');tap('Домой');find('Tea time')
