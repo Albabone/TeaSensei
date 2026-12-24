@@ -32,7 +32,7 @@ def find(label, scroll=True):
         try:
             root = hierarchy()
         except (subprocess.SubprocessError, ET.ParseError) as error:
-            print('Waiting for Android UI:', type(error).__name__, flush=True)
+            print('Waiting for Android UI:', type(error).__name__, str(getattr(error,'output',b''))[-400:], flush=True)
             time.sleep(1)
             continue
         nodes = list(root.iter('node'))
@@ -60,6 +60,7 @@ def find(label, scroll=True):
                     break
         time.sleep(.5)
         attempt += 1
+    print(adb('shell', 'dumpsys', 'activity', 'top')[:500], flush=True)
     raise RuntimeError('Missing ' + label)
 
 
@@ -83,8 +84,15 @@ if os.environ.get('CI') != 'true' or adb('shell', 'getprop', 'ro.kernel.qemu').s
 
 OUT.mkdir(exist_ok=True)
 try:
+    # Let the emulator settle before starting UIAutomator. Keep the launcher
+    # alive for the Home/background step. Limit rendering on the software GPU.
+    adb('shell', 'wm', 'size', '720x1600')
+    adb('shell', 'wm', 'density', '280')
+    adb('shell', 'settings', 'put', 'global', 'animator_duration_scale', '0')
+    adb('shell', 'wm', 'dismiss-keyguard')
+    time.sleep(5)
     adb('shell', 'input', 'keyevent', '82')
-    adb('shell', 'am', 'force-stop', 'com.android.launcher3')
+
     adb('shell', 'appops', 'set', PACKAGE, 'SCHEDULE_EXACT_ALARM', 'allow')
     adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
     find('Tea time', scroll=False)
@@ -144,6 +152,8 @@ try:
     snapshot('06-saved-after-restart')
     print('Timer music and journal smoke passed', flush=True)
 finally:
+    for args in [('wm','size','reset'), ('wm','density','reset'), ('settings','put','global','animator_duration_scale','1')]:
+        adb('shell', *args)
     try:
         snapshot('last-frame')
         (OUT / 'logcat.txt').write_bytes(adb('logcat', '-d', '-t', '1500'))
