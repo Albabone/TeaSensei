@@ -1,8 +1,8 @@
 # AGENTS.md — TeaSensei
 
 ## Start here
-- This is an existing private Android app, not a new project or a web app. Repo: Albabone/TeaSensei.
-- This handoff branch starts from TeaSensei 1.4.1 (versionCode 6), commit f77d64a8ac686a1c968aeb5d1ebd05ab60e33c01. The main branch was still 1.3.0 at handoff; do not accidentally base changes on main.
+- This is an existing Android app, not a new project or a web app. Repo: Albabone/TeaSensei.
+- The 1.4.2 development branch is based on the 1.4.1 Codex changes (commit 68c3193eebbf9655b582abe346946a50d0530977). Check the latest approved branch and version before starting; main was still 1.3.0 at handoff.
 - Read this file, README.md, ARCHITECTURE.md, CHANGELOG.md, DESIGN-REVIEW.md and the relevant source/tests before changes. Some older documentation describes earlier versions; trust current code and tests over stale prose.
 - Communicate with the owner in Russian. Keep UI Russian, except approved brand/title and style names (TeaSensei, Tea time, Zen Gradient, Tea Immersion).
 - Target phone: Samsung Galaxy S25 Ultra; support Android 10+ (API 29). Preserve offline-first, free, no ads, no account, no mandatory server.
@@ -33,9 +33,10 @@ Source root: app/src/main/java/com/teasensei/app/
 - Avoid speculative health claims and invented tea data. Respect licenses and Android notification/audio/Doze restrictions.
 
 ## Git and APK policy
-- Use this branch (codex/teasensei-1.4.1) as the handoff base. For each task create a new branch from the latest approved base, e.g. codex/<short-task>. Keep focused commits and open a PR against the correct development base.
+- Use the latest approved development branch, including the 1.4.2 fixes when approved, as the handoff base. For each task create a new branch from the latest approved base, e.g. codex/<short-task>. Keep focused commits and open a PR against the correct development base.
 - Never push directly to main, merge, publish a release, create a release tag, or change repo visibility without owner approval. Do not use force-push or overwrite another agent's work.
-- Never commit keystores, passwords, tokens, local.properties, debug/release APKs or personal data. Do not request private signing keys in chat. Treat CI signing secrets as opaque.
+- Never commit keystores, passwords, tokens, local.properties, debug/release APKs or personal data. Do not request private signing keys in chat. Treat CI signing secrets as opaque. The sole update channel is Releases in Albabone/TeaSensei; do not create another update repository.
 - An installable update requires the same signing certificate as the installed APK and a valid versionCode. Debug APK is for testing only; it cannot safely replace a differently signed installed release. Do not suggest uninstalling the user's app to work around signing.
 - For release work, arrange signing with the existing key through the owner's secure signing workflow; if unavailable provide an unsigned release or debug artifact and explain limitations. Version bumps only when appropriate for requested release.
 - At completion summarize changes, exact branch/commit/PR, checks actually run, known limitations and APK artifact location. Do not declare completion based on a concept or unverified build.
+

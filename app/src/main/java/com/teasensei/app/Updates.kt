@@ -19,7 +19,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-internal const val UPDATE_REPOSITORY="https://github.com/Albabone/TeaSensei-updates"
+internal const val UPDATE_REPOSITORY="https://github.com/Albabone/TeaSensei"
 internal const val UPDATE_MANIFEST="$UPDATE_REPOSITORY/releases/latest/download/update.json"
 private const val MAX_MANIFEST_BYTES=65_536
 private const val MAX_APK_BYTES=150L*1024*1024
@@ -183,3 +183,4 @@ internal class AppUpdater(private val context:Context,private val scope:Coroutin
         }
     }
 }
+

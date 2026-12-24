@@ -11,8 +11,8 @@ android {
         applicationId = "com.teasensei.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.4.1"
+        versionCode = 7
+        versionName = "1.4.2"
     }
     val signingPath = System.getenv("TEASENSEI_KEYSTORE")
     if (!signingPath.isNullOrBlank()) {
@@ -52,3 +52,4 @@ configurations.configureEach {
         "androidx.tracing:tracing:1.2.0", "androidx.profileinstaller:profileinstaller:1.4.1", "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2", "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2", "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2"
     )
 }
+

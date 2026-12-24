@@ -287,6 +287,11 @@ import kotlin.math.*
             Muted(when(phase){CeremonyPhase.PAUSED->"На паузе";CeremonyPhase.BREWING->"Заваривается";CeremonyPhase.PREPARING->"Подготовь чай";else->"Залей водой"})
         }
     }
+    // Also available during the pouring animation and the minimalist night mode.
+    if(s.finished&&!s.signalAcknowledged&&s.completionKey!=null){
+        OutlinedButton(onClick={TeaClock.acknowledge(c,s.completionKey);refresh()},
+            modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Остановить")}
+    }
     if(focus)return
     if(!s.prepared)Muted("${r.grams} г · ${r.water} мл · ${r.temp} °C",Modifier.fillMaxWidth())
     Spacer(Modifier.height(10.dp))
@@ -373,3 +378,4 @@ import kotlin.math.*
         for(i in 0..5){val yy=h*(.22f+i*.115f);val s=if(i%2==0)1 else -1;val xx=x-h*.03f;val path=Path().apply{moveTo(xx,yy);quadraticTo(xx+s*h*.13f,yy-h*.08f,xx+s*h*.19f,yy-h*.03f);quadraticTo(xx+s*h*.12f,yy+h*.035f,xx,yy)};drawPath(path,Color(0xFF304F3B))}
     }
 }
+

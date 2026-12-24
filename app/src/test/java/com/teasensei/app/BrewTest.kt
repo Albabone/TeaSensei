@@ -105,4 +105,14 @@ class BrewTest {
     @Test fun newPourWindowStillUsesDeadline(){val r=Brew.calculate(dhp,Method.GONGFU,120);val s=ClockState(r,0,1000,15000,0,0,false).complete(15000);assertEquals(CeremonyPhase.POURING,s.phase(15000+POUR_DURATION_MS-1));assertEquals(CeremonyPhase.COMPLETED,s.phase(15000+POUR_DURATION_MS));assertEquals(1,s.completed)}
     @Test fun zenTimerFormatting(){assertEquals("00:15",timerText(15));assertEquals("01:00",timerText(60));assertEquals("60:00",timerText(3600));assertEquals("00:00",timerText(-1))}
     @Test fun zenStylePersistenceFallback(){assertEquals(TimerStyle.GRADIENT,TimerStyle.from(null));assertEquals(TimerStyle.GRADIENT,TimerStyle.from("bad"));assertEquals(TimerStyle.IMMERSION,TimerStyle.from("IMMERSION"))}
+    @Test fun runningTimeEditPersistsPlannedDurationRatherThanRemainingTime(){
+        val r=Brew.calculate(dhp,Method.GONGFU,120).copy(times=listOf(10,12))
+        val running=ClockState(r,0,10000,15000,0,0,false)
+        val edited=running.adjusted(5,10000)
+        assertEquals(10000L,edited.left(10000));assertEquals(20000L,edited.deadline)
+        assertEquals(listOf(15,12),edited.recipe!!.times)
+        val next=edited.complete(20000).copy(index=1,remaining=12000,finished=false)
+        assertEquals(15000L,next.previous()!!.remaining)
+    }
 }
+

@@ -91,7 +91,11 @@ try:
     tap('Начать чаепитие'); tap('Продолжить'); tap('Гайвань')
     tap('Начать чаепитие'); tap('Готово')
     tap('Без музыки'); snapshot('01-without-music')
-    tap('Начать'); time.sleep(12)
+    find('Осталось 10 секунд')
+    tap('Настройки церемонии'); tap('+5 с')
+    adb('shell', 'input', 'keyevent', '4')
+    find('Осталось 15 секунд'); snapshot('01b-edited-duration')
+    tap('Начать'); time.sleep(17)
     find('Чай готов.')
     assert not has_music_service(), 'Usual timer unexpectedly started music'
     snapshot('02-usual-completed')
@@ -112,7 +116,23 @@ try:
         time.sleep(.5)
     assert playing, 'Completion did not start actual music playback'
     snapshot('04-musical-completed')
-    tap('Следующий пролив'); tap('Начать'); time.sleep(2)
+    tap('Остановить')
+    for _ in range(20):
+        if not has_music_service(): break
+        time.sleep(.5)
+    assert not has_music_service(), 'Stop button did not end completion music'
+    find('Чай готов.')
+    tap('Предыдущий пролив')
+    find('Осталось 15 секунд')
+    snapshot('04b-rewind-edited')
+    tap('Начать'); time.sleep(17); find('Чай готов.')
+    # Next also stops completion music without waiting for the new countdown.
+    tap('Следующий пролив')
+    for _ in range(20):
+        if not has_music_service(): break
+        time.sleep(.5)
+    assert not has_music_service(), 'Timer music continued after next infusion'
+    tap('Начать'); time.sleep(2)
     assert not has_music_service(), 'Timer music continued into the next countdown'
     tap('Настройки церемонии'); tap('Завершить чаепитие'); tap('Завершить')
     tap('Сохранить в дневник'); find('Дневник')
@@ -132,3 +152,4 @@ finally:
         (OUT / 'services.txt').write_bytes(adb('shell', 'dumpsys', 'activity', 'services', PACKAGE))
     except subprocess.SubprocessError:
         pass
+

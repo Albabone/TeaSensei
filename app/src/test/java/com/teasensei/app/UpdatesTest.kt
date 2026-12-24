@@ -40,12 +40,14 @@ class UpdatesTest {
     }
     private fun client(body:ByteArray=bytes,status:Int=200,length:Long=body.size.toLong())=UpdateClient{Reply(it,body,status,length)}
 
-    @Test fun releaseManifestUsesOnlyPublicApkRepository(){
+    @Test fun releaseManifestUsesOriginalProjectRepository(){
+        assertEquals("https://github.com/Albabone/TeaSensei",UPDATE_REPOSITORY)
+        assertEquals("https://github.com/Albabone/TeaSensei/releases/latest/download/update.json",UPDATE_MANIFEST)
         assertEquals(offer,AppUpdate.read(json().toString()))
         assertTrue(UPDATE_MANIFEST.startsWith(UPDATE_REPOSITORY))
     }
     @Test fun invalidManifestCannotOfferAnInstall()=runBlocking{
-        val invalid=listOf(json().put("packageName","other.app"),json().put("apkUrl","http://example.org/app.apk"),json().put("apkUrl","https://example.org/app.apk"),json().put("sha256","bad"),json().put("versionCode",0),json().put("versionName",""),json().put("minSdk",28))
+        val invalid=listOf(json().put("packageName","other.app"),json().put("apkUrl","http://example.org/app.apk"),json().put("apkUrl","https://example.org/app.apk"),json().put("apkUrl","https://github.com/Albabone/TeaSensei-updates/releases/download/v1.4.2/TeaSensei.apk"),json().put("sha256","bad"),json().put("versionCode",0),json().put("versionName",""),json().put("minSdk",28))
         for(value in invalid)fails{AppUpdate.read(value.toString())}
     }
     @Test fun absentReleaseIsNotReportedAsNetworkFailure()=runBlocking{
@@ -125,7 +127,8 @@ class UpdatesTest {
         assertNull(result.offer);assertNull(result.file)
     }
     @Test fun incompatibleAndroidReleaseIsNotOffered()=runBlocking{
-        val text=json(offer.copy(minSdk=35)).toString().toByteArray()
+        val installedCode=context.packageManager.getPackageInfo(context.packageName,0).longVersionCode
+        val text=json(offer.copy(minSdk=35,versionCode=installedCode+1)).toString().toByteArray()
         val updater=AppUpdater(context,this,client(text));updater.check()
         val result=withTimeout(5000){updater.state.first{it.phase==UpdatePhase.ERROR}}
         assertNull(result.offer)
@@ -143,3 +146,4 @@ class UpdatesTest {
         private fun hash(bytes:ByteArray)=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)}
     }
 }
+

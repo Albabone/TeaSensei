@@ -118,4 +118,78 @@ class TimerMusicTest {
         TeaClock.musicFailed(context)
         assertTrue(shadowOf(manager).allNotifications.isEmpty())
     }
+    @Test fun acknowledgementStopsOnlyThisSignalAndPreventsLatePlayback(){
+        enable();due();assertTrue(TeaClock.finishIfDue(context))
+        val request=shadowOf(context).nextStartedService!!
+        val key=TeaClock.read(context).completionKey!!
+        assertEquals(key,request.getStringExtra("completionKey"))
+        assertTrue(TimerMusic.canPlay(context,key))
+        val manager=context.getSystemService(NotificationManager::class.java)
+        assertEquals("Остановить",shadowOf(manager).allNotifications.single().actions.single().title.toString())
+        MusicControl.state.value=Playing("Timer track",true,timerCompletion=true,completionKey=key)
+        TimerReceiver().onReceive(context,Intent(TeaClock.ACTION_ACKNOWLEDGE).putExtra("completionKey",key))
+        val stop=shadowOf(context).nextStartedService!!
+        assertEquals("stopTimerMusic",stop.action)
+        assertEquals(key,stop.getStringExtra("completionKey"))
+        assertTrue(TeaClock.read(context).signalAcknowledged)
+        assertTrue(TeaClock.read(context).finished)
+        assertTrue(context.getSharedPreferences("settings",0).getBoolean("timerMusic",false))
+        assertFalse(TimerMusic.canPlay(context,key))
+        assertFalse(TimerMusic.playAfterTimer(context))
+        TeaClock.musicFailed(context,key)
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
+        assertFalse(TeaClock.acknowledge(context,key))
+        assertNull(shadowOf(context).nextStartedService)
+    }
+    @Test fun acknowledgeDoesNotStopUserSelectedMusic(){
+        due();assertTrue(TeaClock.finishIfDue(context))
+        MusicControl.state.value=Playing("Manual track",true)
+        assertTrue(TeaClock.acknowledge(context,TeaClock.read(context).completionKey))
+        assertNull(shadowOf(context).nextStartedService)
+    }
+    @Test fun nextAndPreviousStopCompletionAndIgnoreOldNotification(){
+        enable();due();assertTrue(TeaClock.finishIfDue(context))
+        val first=TeaClock.read(context).completionKey!!
+        shadowOf(context).nextStartedService
+        MusicControl.state.value=Playing("Timer track",true,timerCompletion=true,completionKey=first)
+        assertTrue(TeaClock.next(context))
+        assertEquals("stopTimerMusic",shadowOf(context).nextStartedService!!.action)
+        assertFalse(TimerMusic.canPlay(context,first))
+        MusicControl.state.value=Playing()
+        TeaClock.start(context)
+        context.getSharedPreferences("clock",0).edit().putLong("deadline",System.currentTimeMillis()-1).commit()
+        assertTrue(TeaClock.finishIfDue(context))
+        val second=TeaClock.read(context).completionKey!!
+        assertNotEquals(first,second)
+        shadowOf(context).nextStartedService
+        assertFalse(TeaClock.acknowledge(context,first))
+        assertTrue(TimerMusic.canPlay(context,second))
+        MusicControl.state.value=Playing("Second timer track",true,timerCompletion=true,completionKey=second)
+        assertTrue(TeaClock.previous(context))
+        assertEquals("stopTimerMusic",shadowOf(context).nextStartedService!!.action)
+        assertFalse(TimerMusic.canPlay(context,second))
+        assertEquals(0,TeaClock.read(context).index)
+    }
+    @Test fun editedDurationIsSavedAndRecoveredOnRewind(){
+        TeaClock.begin(context,recipe);TeaClock.prepare(context);TeaClock.adjust(context,5)
+        assertEquals(listOf(15,12),TeaClock.read(context).recipe!!.times)
+        TeaClock.start(context)
+        context.getSharedPreferences("clock",0).edit().putLong("deadline",System.currentTimeMillis()-1).commit()
+        assertTrue(TeaClock.finishIfDue(context));assertTrue(TeaClock.next(context))
+        TeaClock.restore(context);assertTrue(TeaClock.previous(context))
+        val restored=TeaClock.read(context)
+        assertEquals(15000L,restored.remaining)
+        assertEquals(setOf(0),restored.manualTimeIndices)
+        TeaClock.reset(context);assertEquals(15000L,TeaClock.read(context).remaining)
+    }
+    @Test fun feedbackDoesNotUndoExplicitEditAfterRewinding(){
+        TeaClock.begin(context,recipe.copy(times=listOf(10,12,20)));TeaClock.prepare(context)
+        assertTrue(TeaClock.next(context));TeaClock.adjust(context,5)
+        assertTrue(TeaClock.previous(context));TeaClock.start(context)
+        context.getSharedPreferences("clock",0).edit().putLong("deadline",System.currentTimeMillis()-1).commit()
+        assertTrue(TeaClock.finishIfDue(context));TeaClock.feedback(context,1)
+        assertEquals(listOf(10,17,15),TeaClock.read(context).recipe!!.times)
+        assertTrue(TeaClock.next(context));assertEquals(17000L,TeaClock.read(context).remaining)
+    }
 }
+

@@ -76,7 +76,8 @@ jobs:
             device-smoke/
             timer-music-smoke/
   release:
-    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/feature/custom-gongfu-steeps-1.4.1')
+    needs: [build, device-smoke]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -107,21 +108,16 @@ jobs:
           trap 'rm -f "$TEASENSEI_KEYSTORE"' EXIT
           gradle --no-daemon testDebugUnitTest lintDebug assembleRelease
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/release/app-release.apk
-      - name: Build unsigned preview for offline signing
-        if: github.ref == 'refs/heads/feature/custom-gongfu-steeps-1.4.1'
+      - name: Prepare release assets
         run: |
-          gradle --no-daemon assembleRelease
-          mkdir -p preview
-          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk preview/TeaSensei-1.4.1-unsigned.apk
-          cp "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" preview/apksigner.jar
-      - name: Upload unsigned preview for offline signing
-        if: github.ref == 'refs/heads/feature/custom-gongfu-steeps-1.4.1'
-        uses: actions/upload-artifact@v4
-        with:
-          name: TeaSensei-1.4.1-offline-signing
-          path: preview/
+          mkdir -p release
+          APK="release/TeaSensei-${GITHUB_REF_NAME#v}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK"
+          python3 tools/prepare_release.py --aapt "$ANDROID_HOME/build-tools/35.0.0/aapt" --apk "$APK" --tag "$GITHUB_REF_NAME" --output release/update.json
       - name: Publish APK
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" app/build/outputs/apk/release/app-release.apk --generate-notes
+        run: gh release create "${GITHUB_REF_NAME}" release/*.apk release/update.json --verify-tag --generate-notes
+
