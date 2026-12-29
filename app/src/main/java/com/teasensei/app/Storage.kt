@@ -53,6 +53,10 @@ private fun readSettings(j:JSONObject):Map<String,Any> {
     return values
 }
 
+internal class BackupLimit:Exception()
+internal fun checkBackupSize(count:Int,chars:Int) {
+    if(count>10_000 || chars>8_000_000) throw BackupLimit()
+}
 internal class TeaStorage(private val db:TeaDB,private val prefs:SharedPreferences){
     private val dao=db.entries()
     private val importLock=Mutex()
@@ -60,10 +64,12 @@ internal class TeaStorage(private val db:TeaDB,private val prefs:SharedPreferenc
     suspend fun export():String=importLock.withLock {
         check(applyPendingSettings())
         val rows=JSONArray()
-        dao.all().forEach{rows.put(JSONObject().put("id",it.id).put("kind",it.kind).put("title",it.title).put("payload",it.payload).put("date",it.date))}
+        val entries=dao.all()
+        checkBackupSize(entries.size,0)
+        entries.forEach{rows.put(JSONObject().put("id",it.id).put("kind",it.kind).put("title",it.title).put("payload",it.payload).put("date",it.date))}
         val settings=JSONObject()
         (stringSettings+booleanSettings+"track").forEach{key->prefs.all[key]?.let{settings.put(key,it)}}
-        JSONObject().put("version",1).put("entries",rows).put("settings",settings).toString(2)
+        JSONObject().put("version",1).put("entries",rows).put("settings",settings).toString().also{parseBackup(it)}
     }
 
     /** The settings outbox shares the existing Room transaction and survives process death.
@@ -86,24 +92,38 @@ internal class TeaStorage(private val db:TeaDB,private val prefs:SharedPreferenc
     suspend fun recoverSettings():Boolean=importLock.withLock{applyPendingSettings()}
 
     /** Returns false only when Room is committed but settings still need durable replay. */
-    suspend fun import(s:String):Boolean {
-        require(s.length<=8_000_000)
+    private fun parseBackup(s:String):Pair<List<Entry>,Map<String,Any>> {
+        checkBackupSize(0,s.length)
         val j=JSONObject(s);require(j.getInt("version")==1)
-        val a=j.getJSONArray("entries");require(a.length()<=10000)
+        val a=j.getJSONArray("entries");checkBackupSize(a.length(),s.length)
+        val ids=hashSetOf<String>()
         val allowed=setOf("collection","journal","recipe","vessel","audio","favorite","playlist")
         val rows=List(a.length()){i->
             val o=a.getJSONObject(i);val kind=o.getString("kind");require(kind in allowed)
-            val id=o.getString("id");require(id!=PENDING_SETTINGS_ID)
+            val id=o.getString("id");require(id.isNotBlank() && id!=PENDING_SETTINGS_ID && ids.add(id))
             val payload=o.getString("payload");val data=JSONObject(payload)
             if(kind=="recipe"||kind=="journal")Recipe.read(payload)
             if(kind=="audio")require(android.net.Uri.parse(data.optString("uri")).scheme=="content")
             Entry(id,kind,o.getString("title"),payload,o.getLong("date"))
         }
         val settings=if(j.has("settings"))readSettings(j.getJSONObject("settings"))else emptyMap()
+        return rows to settings
+    }
+
+    suspend fun import(s:String,replace:Boolean=false):Boolean {
+        val (rows,settings)=parseBackup(s)
         return importLock.withLock{
             check(applyPendingSettings())
             db.withTransaction{
-                dao.merge(rows)
+                val existing=dao.all().associateBy{it.id}
+                val changes=rows.filter{row->
+                    val local=existing[row.id]
+                    if(local!=null && replace)require(local.kind==row.kind)
+                    local==null || (replace && local!=row)
+                }
+                checkBackupSize(existing.size+changes.count{it.id !in existing},0)
+                dao.merge(changes)
+                val settings=if(replace)settings else settings.filterKeys{!prefs.contains(it)}
                 if(settings.isNotEmpty())dao.put(Entry(PENDING_SETTINGS_ID,"_pending_settings","",JSONObject(settings).toString()))
             }
             try{applyPendingSettings()}
@@ -125,7 +145,7 @@ internal class TeaStorage(private val db:TeaDB,private val prefs:SharedPreferenc
                 require(entry.kind=="collection"&&entry.title==title)
                 val remaining=entry.data().optDouble("remaining",Double.NaN)
                 require(remaining.isFinite()&&remaining>=recipe.grams)
-                entry.copy(payload=entry.data().put("remaining",remaining-recipe.grams).toString())
+                entry.copy(payload=entry.data().put("remaining",remaining.toBigDecimal().subtract(recipe.grams.toBigDecimal()).toDouble()).toString())
             }
             dao.put(Entry(id,"journal",title,recipe.json().put("rating",rating).put("note",note).put("completed",s.completed).put("duration",(System.currentTimeMillis()-s.started).coerceAtLeast(0)).toString()))
             if(favorite)dao.put(Entry("$id-favorite","recipe",title,recipe.json().toString()))
@@ -154,8 +174,8 @@ class TeaModel(app:Application):AndroidViewModel(app){
     fun save(kind:String,title:String,payload:JSONObject,id:String=UUID.randomUUID().toString())=viewModelScope.launch{dao.put(Entry(id,kind,title,payload.toString()))}
     fun delete(e:Entry)=viewModelScope.launch{dao.remove(e.id)}
     suspend fun export():String=withContext(Dispatchers.IO){storage.export()}
-    suspend fun import(s:String):Boolean=viewModelScope.async(Dispatchers.IO){
-        storage.import(s).also{if(!it){storageReady.value=false;storageError.value=true}}
+    suspend fun import(s:String,replace:Boolean=false):Boolean=viewModelScope.async(Dispatchers.IO){
+        storage.import(s,replace).also{if(!it){storageReady.value=false;storageError.value=true}}
     }.await()
     suspend fun saveCeremony(s:ClockState,rating:Int,note:String,favorite:Boolean,stockId:String?)=
         storage.saveCeremony(s,teas[requireNotNull(s.recipe).teaId].name,rating,note,favorite,stockId)

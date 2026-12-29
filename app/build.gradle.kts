@@ -11,8 +11,8 @@ android {
         applicationId = "com.teasensei.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.4.2"
+        versionCode = 8
+        versionName = "1.4.3"
     }
     val signingPath = System.getenv("TEASENSEI_KEYSTORE")
     if (!signingPath.isNullOrBlank()) {
@@ -24,7 +24,7 @@ android {
         }
         buildTypes.getByName("release").signingConfig = signingConfigs.getByName("teaRelease")
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

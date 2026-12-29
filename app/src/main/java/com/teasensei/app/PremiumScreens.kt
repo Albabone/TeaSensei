@@ -176,19 +176,32 @@ import kotlin.math.*
             }
         }
     }
-    if(configure)TeaSheet("Настроить рецепт",{configure=false}){
-        fun recalculate(water:Int=r.water,strength:Strength=r.str) {
-            val next=Brew.calculate(t,r.method,water,strength,r.grams,r.basket)
-            update(if(r.method==Method.GONGFU)Brew.refreshRecommendation(t,next.copy(times=r.times,temp=r.temp,autoPours=r.autoPours)) else next)
-        }
-        NumberField("Вода, мл",r.water,r.method.min,r.method.max){recalculate(water=it)}
+    if(configure)RecipeEditor(t,r,{configure=false}){update(it);configure=false}
+}
+
+@Composable private fun RecipeEditor(t:Tea,initial:Recipe,close:()->Unit,applyRecipe:(Recipe)->Unit){
+    var draft by rememberSaveable { mutableStateOf(initial.json().toString()) }
+    val r=remember(draft){Recipe.read(draft)}
+    fun update(next:Recipe){draft=next.json().toString()}
+    val errors=remember{mutableStateMapOf<String,Boolean>()}
+    var reset by rememberSaveable{mutableIntStateOf(0)}
+    TeaSheet("Настроить рецепт",close){
+        fun recalculate(water:Int=r.water,strength:Strength=r.str)=update(Brew.revise(t,r,water,strength))
+        key(reset){
+        NumberField("Вода, мл",r.water,r.method.min,r.method.max,errors){recalculate(water=it)}
         Slider(r.water.toFloat(),{recalculate(water=(it/10).toInt()*10)},valueRange=r.method.min.toFloat()..r.method.max.toFloat(),modifier=Modifier.semantics{contentDescription="Объём воды"})
         if(r.method!=Method.RESIN)Picker("Крепость",r.str,Strength.entries,{it.title}){recalculate(strength=it)}
-        if(r.method==Method.THERMOS){Row(verticalAlignment=Alignment.CenterVertically){Text("Можно вынуть листья",Modifier.weight(1f));Switch(r.basket,{update(Brew.calculate(t,r.method,r.water,r.str,r.grams,it))})};Muted(if(r.basket)"После сигнала вынь ситечко." else "Лист останется в воде: возможна горечь.")}
+        if(r.method==Method.THERMOS){Row(verticalAlignment=Alignment.CenterVertically){Text("Можно вынуть листья",Modifier.weight(1f));Switch(r.basket,{update(Brew.revise(t,r,basket=it))})};Muted(if(r.basket)"После сигнала вынь ситечко." else "Лист останется в воде: возможна горечь.")}
         if(r.method==Method.RESIN)Muted("Введи дозу строго по рекомендации производителя. Кофеин в концентрате без анализа неизвестен.")
-        var g by remember(r.grams){mutableStateOf(r.grams.toString())}
-        Field("Масса, г",g,{g=it;it.replace(',','.').toDoubleOrNull()?.takeIf{v->v.isFinite()&&v in 0.0..200.0}?.let{v->update(Brew.refreshRecommendation(t,r.copy(grams=v)))}})
-        NumberField("Температура, °C",r.temp,50,100){update(Brew.refreshRecommendation(t,r.copy(temp=it)))}
+        var g by rememberSaveable{mutableStateOf(r.grams.toString())}
+        LaunchedEffect(r.grams){
+            if(g.replace(',','.').toDoubleOrNull()!=r.grams && r.grams>0 && !r.manualDose)g=r.grams.toString()
+        }
+        val grams=g.replace(',','.').toDoubleOrNull()
+        val invalid=grams==null || !grams.isFinite() || grams<=0 || grams>200
+        Field("Масса, г",g,{g=it;it.replace(',','.').toDoubleOrNull()?.takeIf{v->v>0&&v<=200}?.let{v->update(Brew.refreshRecommendation(t,r.copy(grams=v,manualDose=true)))}})
+        if(invalid)Text("Введи массу больше нуля, до 200 г",color=MaterialTheme.colorScheme.error)
+        NumberField("Температура, °C",r.temp,50,100,errors){update(Brew.refreshRecommendation(t,r.copy(temp=it,manualHeat=true)))}
         if(r.method==Method.GONGFU){
             SectionHead("Адаптивное заваривание")
             Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
@@ -229,11 +242,16 @@ import kotlin.math.*
             }}
             Muted("Ориентировочная схема, а не гарантия всех проливов. Если вкус пропал, можно закончить раньше.")
         }else{
-            r.times.forEachIndexed{i,v->NumberField(if(r.method==Method.GONGFU)"Пролив ${i+1}, сек" else "Настаивание, сек",v,1,3600){n->update(r.copy(times=r.times.mapIndexed{j,a->if(j==i)n else a},autoPours=false))}}
+            r.times.forEachIndexed{i,v->NumberField(if(r.method==Method.GONGFU)"Пролив ${i+1}, сек" else "Настаивание, сек",v,1,3600,errors){n->update(r.copy(manualSeconds=r.manualSeconds+i,times=r.times.mapIndexed{j,a->if(j==i)n else a},autoPours=false))}}
             if(r.method==Method.GONGFU)TextButton(onClick={update(Brew.useRecommendation(t,r))},modifier=Modifier.fillMaxWidth()){Text("Восстановить рекомендованное время")}
         }
         Muted("Параметры — ориентир. Корректируй по вкусу и фактической партии.")
-        PrimaryAction("Готово",{configure=false})
+        PrimaryAction("Готово",{applyRecipe(r)},enabled=!invalid && errors.values.none{it})
+        TextButton(onClick={
+            update(Brew.calculate(t,r.method,r.water,r.str,r.grams,r.basket))
+            reset++
+        }){Text("Вернуть исходный рецепт")}
+        }
     }
 }
 @Composable private fun RecipeMetric(number:String,label:String,modifier:Modifier=Modifier){

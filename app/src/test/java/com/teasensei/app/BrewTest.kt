@@ -5,6 +5,24 @@ import java.io.File
 class BrewTest {
     private val teas=loadTeas(File("src/main/assets/tea.tsv").readLines())
     private val dhp=teas.first{it.name=="Да Хун Пао"}
+    @Test fun stableLegacyIds(){
+        assertEquals("Шу пуэр|Шэн пуэр|Выдержанный шу|Молодой шэн|Выдержанный шэн|Гун Тин|Бин Дао|Ча Гао (смола пуэра)|Да Хун Пао|Жоу Гуй|Шуй Сянь|Лао Цун Шуй Сянь|Те Гуань Инь|Дун Дин|ГАБА-улун|Фэн Хуан Дан Цун|Я Ши Сян|Ми Лань Сян|Алишань|Дун Фан Мэй Жэнь|Цзинь Сюань|Бао Чжун|Лишань|Те Ло Хань|Бай Цзи Гуань|Дянь Хун|Цзинь Цзюнь Мэй|Ци Мэнь Хун Ча|Чжэн Шань Сяо Чжун|Ин Дэ Хун Ча|Жи Юэ Тань|Лун Цзин|Би Ло Чунь|Хуан Шань Мао Фэн|Тай Пин Хоу Куй|Лю Ань Гуа Пянь|Синь Ян Мао Цзянь|Эмэй Чжу Е Цин|Жасминовый чай|Бай Хао Инь Чжэнь|Бай Му Дань|Шоу Мэй|Гун Мэй|Юэ Гуан Бай|Цзюнь Шань Инь Чжэнь|Мэн Дин Хуан Я|Хо Шань Хуан Я|Лю Бао|Фу Чжуань|Цянь Лян Ча|Тянь Цзянь|Цзин Вэй Фу Ча".split('|'),teas.take(52).map{it.name})
+    }
+    @Test fun backupBoundaries(){
+        checkBackupSize(10000,8000000)
+        assertTrue(runCatching{checkBackupSize(10001,1)}.isFailure)
+        assertTrue(runCatching{checkBackupSize(1,8000001)}.isFailure)
+    }
+    @Test fun editsSurviveChanges(){
+        for(m in listOf(Method.POT,Method.THERMOS,Method.GONGFU)){
+            val r=Brew.calculate(dhp,m,300).copy(grams=3.7,temp=85,times=listOf(240),autoPours=false)
+            val n=Brew.revise(dhp,r,500,Strength.RICH,false)
+            assertEquals(85,n.temp);assertEquals(3.7,n.grams,0.001);assertEquals(r.times,n.times)
+        }
+        val custom=Brew.calculate(dhp,Method.GONGFU,120).copy(autoPours=false,times=listOf(10,1,2,55,60,65,75,97),manualSeconds=setOf(3))
+        assertEquals(custom,Brew.selectPourCount(dhp,Brew.selectPourCount(dhp,custom,4),8))
+        assertEquals(listOf(10,1,2,55),Brew.adapt(custom,0,1).times.take(4))
+    }
     @Test fun catalog(){assertTrue(teas.size>=50);assertEquals(teas.size,teas.map{it.name}.distinct().size);assertTrue(teas.all{it.pours.isNotEmpty()&&it.temp in 70..100})}
     @Test fun gongfu(){val r=Brew.calculate(dhp,Method.GONGFU,120);assertEquals(7.2,r.grams,0.001);assertEquals(96,r.temp);assertEquals(listOf(10,12,15,20,30,45,65,90),r.times)}
     @Test fun adaptiveNativeProfilesStayExact(){

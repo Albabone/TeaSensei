@@ -52,6 +52,23 @@ class StorageTest {
         db.openHelper.writableDatabase.execSQL("CREATE TRIGGER reject_write BEFORE INSERT ON entries WHEN NEW.kind = '$kind' BEGIN SELECT RAISE(ABORT, 'injected disk write failure'); END")
     }
 
+    @Test fun safeMergeAndDuplicateIds()=runBlocking{
+        db.entries().put(stock)
+        val changed=stock.copy(title="Старая пачка")
+        val fresh=stock.copy(id="fresh")
+        fails{storage.import(backup(listOf(changed,changed,fresh)),replace=true)}
+        assertNull(db.entries().find("fresh"))
+        assertTrue(storage.import(backup(listOf(changed,fresh),JSONObject().put("theme","AMOLED"))))
+        assertEquals(stock,db.entries().find(stock.id))
+        assertEquals(fresh,db.entries().find("fresh"))
+        assertEquals("Светлая",prefs.getString("theme",null))
+    }
+    @Test fun hiddenStepsSurviveRecipeJson(){
+        val custom=recipe.copy(manualSeconds=setOf(3),manualHeat=true)
+        val tea=loadTeas(java.io.File("src/main/assets/tea.tsv").readLines())[8]
+        val small=Brew.selectPourCount(tea,custom,2)
+        assertEquals(custom,Brew.selectPourCount(tea,Recipe.read(small.json().toString()),4))
+    }
     @Test fun everySettingIsValidatedBeforeReplacingRows()=runBlocking{
         db.entries().put(stock)
         val invalid=listOf(JSONObject().put("signal","yes"),JSONObject().put("track","two"),JSONObject().put("theme",5),JSONObject().put("last","bad recipe"),JSONObject().put("timerMusic",1))
@@ -72,14 +89,14 @@ class StorageTest {
         val other=stock.copy(id="other",title="Другой чай")
         db.entries().merge(listOf(stock,other))
         val replacement=stock.copy(payload=JSONObject().put("remaining",30.0).toString())
-        assertTrue(storage.import(backup(listOf(replacement),null)))
+        assertTrue(storage.import(backup(listOf(replacement),null),replace=true))
         assertEquals(replacement,db.entries().find("stock"))
         assertEquals(other,db.entries().find("other"))
         assertFalse(prefs.getBoolean("timerMusic",false))
     }
     @Test fun transactionFailureRollsBackRowsAndSettings()=runBlocking{
         db.entries().put(stock);reject("_pending_settings")
-        fails{storage.import(backup(listOf(stock.copy(title="Replacement")),JSONObject().put("theme","AMOLED")))}
+        fails{storage.import(backup(listOf(stock.copy(title="Replacement")),JSONObject().put("theme","AMOLED")),replace=true)}
         assertEquals(stock,db.entries().find(stock.id))
         assertEquals("Светлая",prefs.getString("theme",null))
         assertNull(db.entries().find(PENDING_SETTINGS_ID))
@@ -87,7 +104,7 @@ class StorageTest {
     @Test fun failedPreferenceWriteSurvivesDatabaseReopenAndCanBeReplayed()=runBlocking{
         val failing=FailingPreferences(prefs)
         val interrupted=TeaStorage(db,failing)
-        assertFalse(interrupted.import(backup(listOf(stock),JSONObject().put("theme","AMOLED").put("timerMusic",true))))
+        assertFalse(interrupted.import(backup(listOf(stock),JSONObject().put("theme","AMOLED").put("timerMusic",true)),replace=true))
         assertNotNull(db.entries().find(PENDING_SETTINGS_ID))
         assertEquals(listOf(stock),db.entries().all())
         assertEquals(listOf(stock),db.entries().observe().first())

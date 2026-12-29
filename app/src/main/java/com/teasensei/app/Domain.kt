@@ -11,9 +11,24 @@ data class Tea(val id:Int,val name:String,val chinese:String,val pinyin:String,v
 }
 enum class Method(val title:String,val min:Int,val max:Int,val defaultWater:Int) { GONGFU("Проливы",50,600,120), POT("Чайник",100,1500,500), THERMOS("Термос",250,2000,1000), RESIN("Смола",100,2000,500) }
 enum class Strength(val title:String,val factor:Double){ SOFT("Мягкий",.8), BALANCED("Сбалансированный",1.0), RICH("Насыщенный",1.2) }
-data class Recipe(val teaId:Int,val method:Method,val water:Int,val grams:Double,val temp:Int,val times:List<Int>,val str:Strength=Strength.BALANCED,val basket:Boolean=true,val autoPours:Boolean=false) {
+data class Recipe(val teaId:Int,val method:Method,val water:Int,val grams:Double,val temp:Int,val times:List<Int>,val str:Strength=Strength.BALANCED,val basket:Boolean=true,val autoPours:Boolean=false,
+    val manualDose:Boolean=false, val manualHeat:Boolean=false,
+    val manualSeconds:Set<Int> = emptySet(), val hiddenTimes:List<Int> = emptyList()) {
     fun json()=JSONObject().put("tea",teaId).put("method",method.name).put("water",water).put("grams",grams).put("temp",temp).put("times",JSONArray(times)).put("strength",str.name).put("basket",basket).put("autoPours",autoPours)
-    companion object { fun read(s:String):Recipe { val j=JSONObject(s); val a=j.getJSONArray("times"); val method=Method.valueOf(j.getString("method"));val r=Recipe(j.getInt("tea"),method,j.getInt("water"),j.getDouble("grams"),j.getInt("temp"),List(a.length()){a.getInt(it)},Strength.valueOf(j.optString("strength","BALANCED")),j.optBoolean("basket",true),j.optBoolean("autoPours",false));require(r.teaId in 0..51&&r.water in method.min..method.max&&r.grams.isFinite()&&r.grams in 0.0..200.0&&r.temp in 50..100&&r.times.size in 1..30&&r.times.all{it in 1..3600});return r } }
+        .put("manualDose",manualDose).put("manualHeat",manualHeat)
+        .put("manualSeconds",JSONArray(manualSeconds.toList())).put("hiddenTimes",JSONArray(hiddenTimes))
+    companion object { fun read(s:String):Recipe { val j=JSONObject(s); val a=j.getJSONArray("times"); val method=Method.valueOf(j.getString("method"));val r=Recipe(j.getInt("tea"),method,j.getInt("water"),j.getDouble("grams"),j.getInt("temp"),List(a.length()){a.getInt(it)},Strength.valueOf(j.optString("strength","BALANCED")),j.optBoolean("basket",true),j.optBoolean("autoPours",false));require(r.teaId in 0..51&&r.water in method.min..method.max&&r.grams.isFinite()&&r.grams in 0.0..200.0&&r.temp in 50..100&&r.times.size in 1..30&&r.times.all{it in 1..3600});fun numbers(key:String):List<Int>{
+            val values=j.optJSONArray(key)?:return emptyList()
+            require(values.length()<=30)
+            return List(values.length()){values.getInt(it)}
+        }
+        val tail=numbers("hiddenTimes")
+        val edited=numbers("manualSeconds")
+        require(tail.size+r.times.size<=30 && tail.all{it in 1..3600})
+        require(edited.all{it in 0 until r.times.size+tail.size})
+        return r.copy(manualDose=j.optBoolean("manualDose"),manualHeat=j.optBoolean("manualHeat"),
+            manualSeconds=edited.toSet(),hiddenTimes=tail)
+    } }
 }
 object Brew {
     /** Retain the selected durations and suggest a duration for each additional pour. */
@@ -50,12 +65,27 @@ object Brew {
         }
     }
     fun useRecommendation(t:Tea,r:Recipe,count:Int=r.times.size):Recipe =
-        if(r.method==Method.GONGFU)r.copy(times=recommendedPours(t,r,count),autoPours=true) else r
+        if(r.method==Method.GONGFU)r.copy(times=recommendedPours(t,r,count),autoPours=true,manualSeconds=emptySet(),hiddenTimes=emptyList()) else r
     fun refreshRecommendation(t:Tea,r:Recipe):Recipe =
         if(r.method==Method.GONGFU&&r.autoPours)useRecommendation(t,r) else r
     fun selectPourCount(t:Tea,r:Recipe,count:Int):Recipe {
         if(r.method!=Method.GONGFU)return r
-        return if(r.autoPours)useRecommendation(t,r,count) else r.copy(times=withPourCount(r.times,count))
+        if(r.autoPours)return useRecommendation(t,r,count)
+        val all=r.times+r.hiddenTimes
+        val selected=withPourCount(all,count)
+        return r.copy(times=selected,hiddenTimes=all.drop(selected.size))
+    }
+    fun revise(t:Tea,r:Recipe,water:Int=r.water,strength:Strength=r.str,basket:Boolean=r.basket):Recipe {
+        val old=calculate(t,r.method,r.water,r.str,r.grams,r.basket)
+        val next=calculate(t,r.method,water,strength,r.grams,basket)
+        // v1 backups have no edit flags. Preserve deviations from the original defaults.
+        val dose=r.manualDose || r.grams!=old.grams
+        val heat=r.manualHeat || r.temp!=old.temp
+        val timed=r.manualSeconds.isNotEmpty() || r.times!=old.times
+        return refreshRecommendation(t,r.copy(water=next.water,str=strength,basket=basket,
+            manualDose=dose,manualHeat=heat,grams=if(dose)r.grams else next.grams,
+            temp=if(heat)r.temp else next.temp,
+            times=if(timed || r.method==Method.GONGFU)r.times else next.times))
     }
     fun calculate(t:Tea, m:Method, water:Int, strength:Strength=Strength.BALANCED, resin:Double=0.0, basket:Boolean=true):Recipe {
         val mode=if(t.category=="Концентрат") Method.RESIN else m
@@ -79,7 +109,7 @@ object Brew {
     fun adapt(r:Recipe,index:Int,feedback:Int):Recipe {
         if(feedback==0||index>=r.times.lastIndex)return r
         val factor=when(feedback){-1->1.2;1->.75;else->1.0}
-        val times=r.times.mapIndexed { i,v -> if(i>index) (v*factor).roundToInt().coerceIn(3,3600) else v }
+        val times=r.times.mapIndexed { i,v -> if(i>index && i !in r.manualSeconds) (v*factor).roundToInt().coerceIn(1,3600) else v }
         return if(times==r.times)r else r.copy(times=times,autoPours=false)
     }
 }

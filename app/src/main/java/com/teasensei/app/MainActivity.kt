@@ -181,9 +181,12 @@ class MainActivity:ComponentActivity(){
     Column(verticalArrangement=Arrangement.spacedBy(5.dp)){Text(label,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant);Box{OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth().heightIn(min=49.dp),shape=TeaSoft){Text(name(value),modifier=Modifier.weight(1f));Icon(Icons.Filled.KeyboardArrowDown,null)};DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){items.forEach{v->DropdownMenuItem(text={Text(name(v))},onClick={expanded=false;onSelect(v)})}}}}
 }
 @Composable internal fun Field(label:String,value:String,onChange:(String)->Unit,modifier:Modifier=Modifier){OutlinedTextField(value,onChange,label={Text(label)},modifier=modifier.fillMaxWidth(),singleLine=true,shape=TeaSoft,colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=MaterialTheme.colorScheme.outlineVariant))}
-@Composable internal fun NumberField(label:String,value:Int,min:Int,max:Int,onValue:(Int)->Unit){
-    var text by remember(value){mutableStateOf(value.toString())}
-    OutlinedTextField(text,{s->text=s;if(s.toIntOrNull() in min..max)s.toIntOrNull()?.let(onValue)},label={Text("$label ($min–$max)")},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=TeaSoft,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
+@Composable internal fun NumberField(label:String,value:Int,min:Int,max:Int,errors:MutableMap<String,Boolean>,onValue:(Int)->Unit){
+    var text by rememberSaveable(value){mutableStateOf(value.toString())}
+    val invalid=text.toIntOrNull() !in min..max
+    DisposableEffect(label){onDispose{errors.remove(label)}}
+    SideEffect{errors[label]=invalid}
+    OutlinedTextField(text,{s->text=s;if(s.toIntOrNull() in min..max)s.toIntOrNull()?.let(onValue)},isError=invalid,label={Text("$label ($min–$max)")},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=TeaSoft,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number))
 }
 @Composable private fun FinishScreen(vm:TeaModel,entries:List<Entry>,s:ClockState,r:Recipe,done:()->Unit){
     val c=LocalContext.current;var score by rememberSaveable{mutableIntStateOf(8)};var note by rememberSaveable{mutableStateOf("")};var stock by rememberSaveable{mutableStateOf("Не вычитать")};var favorite by rememberSaveable{mutableStateOf(false)}
@@ -314,8 +317,17 @@ private fun recommend(teas:List<Tea>,taste:String,body:String,roast:String,entri
 }
 @Composable private fun SettingsScreen(vm:TeaModel,theme:String,font:String,onTheme:(String)->Unit,onFont:(String)->Unit){
     val c=LocalContext.current;val p=vm.prefs;val scope=rememberCoroutineScope();var signalMode by remember{mutableStateOf(p.getString("signalMode","Мелодия")!!)};var msg by remember{mutableStateOf("")};var sound by remember{mutableStateOf(p.getBoolean("signal",true))};var vib by remember{mutableStateOf(p.getBoolean("vibrate",true))}
-    val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)scope.launch{msg=runCatching{val data=vm.export();withContext(Dispatchers.IO){c.contentResolver.openOutputStream(uri)?.use{it.write(data.toByteArray())}?:error("Файл недоступен")};"Резервная копия сохранена"}.getOrElse{"Ошибка экспорта"}}}
-    val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{msg=runCatching{val text=withContext(Dispatchers.IO){c.contentResolver.openInputStream(uri)?.bufferedReader()?.use{reader->val b=CharArray(8192);val s=StringBuilder();while(true){val n=reader.read(b);if(n<0)break;s.append(b,0,n);require(s.length<=8_000_000)};s.toString()}?:error("Файл недоступен")}; if(vm.import(text))"Данные объединены. Перезапусти приложение для применения всех настроек." else "Данные сохранены. Повтори восстановление настроек."}.getOrElse{"Некорректная копия или ошибка чтения"}}}
+    var replace by rememberSaveable{mutableStateOf(false)}
+    var importDialog by rememberSaveable{mutableStateOf(false)}
+    val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)scope.launch{msg=runCatching{val data=vm.export();withContext(Dispatchers.IO){c.contentResolver.openOutputStream(uri)?.use{it.write(data.toByteArray())}?:error("Файл недоступен")};"Резервная копия сохранена"}.getOrElse{if(it is BackupLimit)"Копия слишком большая для восстановления. Экспорт отменён." else "Ошибка экспорта. Проверь данные и свободное место."}}}
+    val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{msg=runCatching{val text=withContext(Dispatchers.IO){c.contentResolver.openInputStream(uri)?.bufferedReader()?.use{reader->val b=CharArray(8192);val s=StringBuilder();while(true){val n=reader.read(b);if(n<0)break;s.append(b,0,n);require(s.length<=8_000_000)};s.toString()}?:error("Файл недоступен")}; if(vm.import(text,replace)) (if(replace)"Копия применена. Перезапусти приложение." else "Добавлены только новые записи и настройки. Существующие сохранены.") else "Данные сохранены. Повтори восстановление настроек."}.getOrElse{"Некорректная копия или ошибка чтения"}}}
+    if(importDialog)AlertDialog(
+        onDismissRequest={importDialog=false},
+        title={Text("Как объединить данные?")},
+        text={Text("Рекомендуем оставить свои записи. При замене совпадающие записи и настройки примут значения из копии, включая старые остатки чая. Сначала сделай экспорт.")},
+        confirmButton={TextButton(onClick={replace=false;importDialog=false;import.launch(arrayOf("application/json","text/plain"))}){Text("Оставить свои")}},
+        dismissButton={TextButton(onClick={replace=true;importDialog=false;import.launch(arrayOf("application/json","text/plain"))}){Text("Заменить из копии")}}
+    )
     var subsection by rememberSaveable{mutableStateOf("Оформление")}
     val sections=listOf("Оформление","Звуки и уведомления","Чайная ночь","Резервная копия","Обновления","О приложении")
     sections.forEach{section->
@@ -325,11 +337,11 @@ private fun recommend(teas:List<Tea>,taste:String,body:String,roast:String,entri
                 "Оформление"->{Picker("Тема",theme,listOf("Тёмная","Светлая","AMOLED","Системная"),{it},onTheme);Picker("Размер текста",font,listOf("Мелкий","Обычный","Крупный"),{it},onFont);var style by remember{mutableStateOf(TimerStyle.from(p.getString("timerStyle",null)))};Picker("Оформление таймера",style,TimerStyle.entries,{it.title}){style=it;p.edit().putString("timerStyle",it.name).apply()}}
                 "Звуки и уведомления"->{Row(verticalAlignment=Alignment.CenterVertically){Text("Звуковой сигнал",Modifier.weight(1f));Switch(sound,{sound=it;p.edit().putBoolean("signal",it).apply()})};Row(verticalAlignment=Alignment.CenterVertically){Text("Вибрация",Modifier.weight(1f));Switch(vib,{vib=it;p.edit().putBoolean("vibrate",it).apply()})};Picker("Тип сигнала",signalMode,listOf("Мелодия","Короткий","Колокольчик","Случайный","Только вибрация","Тишина"),{it}){signalMode=it;p.edit().putString("signalMode",it).apply()};TeaLink("Системные уведомления"){c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,c.packageName))};if(Build.VERSION.SDK_INT>=31)TeaLink("Точные будильники"){runCatching{c.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:${c.packageName}")))}};Muted("Громкость уведомлений регулируется Android. Режим «Не беспокоить» соблюдается.")}
                 "Чайная ночь"->{listOf(Triple("effects","Анимация чайника",true),Triple("reducedMotion","Минимум движения",false),Triple("fullNight","Полноэкранный режим",true),Triple("dimNight","Приглушённая яркость",false)).forEach{(key,label,default)->var enabled by remember{mutableStateOf(p.getBoolean(key,default))};Row(verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(enabled,{enabled=it;p.edit().putBoolean(key,it).apply()})}};Muted("Системное уменьшение анимаций учитывается автоматически.")}
-                "Резервная копия"->{PrimaryAction("Экспорт JSON",{export.launch("TeaSensei-backup.json")});OutlinedButton(onClick={import.launch(arrayOf("application/json","text/plain"))},modifier=Modifier.fillMaxWidth()){Text("Импорт JSON (объединить)")};Muted("Фото и аудио не копируются внутрь JSON; их потребуется выбрать снова на другом устройстве.");if(msg.isNotBlank())Text(msg)}
+                "Резервная копия"->{PrimaryAction("Экспорт JSON",{export.launch("TeaSensei-backup.json")});OutlinedButton(onClick={importDialog=true},modifier=Modifier.fillMaxWidth()){Text("Импорт JSON (объединить)")};Muted("Фото и аудио не копируются внутрь JSON; их потребуется выбрать снова на другом устройстве.");if(msg.isNotBlank())Text(msg)}
                 "Обновления"->{
                     val update by vm.updater.state.collectAsState()
                     val busy=update.phase in listOf(UpdatePhase.CHECKING,UpdatePhase.DOWNLOADING)
-                    Text("Обновление TeaSensei",style=MaterialTheme.typography.headlineSmall)
+                    Text("Обновление TeaSensei · ${BuildConfig.VERSION_NAME}",style=MaterialTheme.typography.headlineSmall)
                     Muted("Проверка запускается только по твоему нажатию. Остальное приложение работает офлайн.")
                     PrimaryAction(if(update.phase==UpdatePhase.CHECKING)"Проверяем…" else "Проверить обновления",{vm.updater.check()},enabled=!busy)
                     update.offer?.let{offer->Text("Доступна версия ${offer.versionName}")}
@@ -338,7 +350,7 @@ private fun recommend(teas:List<Tea>,taste:String,body:String,roast:String,entri
                     if(update.phase==UpdatePhase.READY){PrimaryAction("Установить обновление",{vm.updater.install(c)});Muted("Android попросит подтвердить установку. Если откроется разрешение установки, вернись сюда и нажми кнопку ещё раз.")}
                     if(update.message.isNotBlank())Text(update.message)
                 }
-                else->{Text("TeaSensei 1.4.1 · Living Editorial",style=MaterialTheme.typography.headlineSmall);Muted("Офлайн · без рекламы");Text("Вкусы и параметры заваривания — ориентиры. Чай содержит кофеин, его содержание зависит от партии и способа приготовления.");Muted("20 оригинальных композиций · CC0 1.0. Шрифты Noto Serif Display и Noto Sans · SIL OFL 1.1. Чайник — оригинальный 3D-рендер. Пиалы — оригинальные фотореалистичные ИИ-иллюстрации.")}
+                else->{Text("TeaSensei ${BuildConfig.VERSION_NAME} · Living Editorial",style=MaterialTheme.typography.headlineSmall);Muted("Офлайн · без рекламы");Text("Вкусы и параметры заваривания — ориентиры. Чай содержит кофеин, его содержание зависит от партии и способа приготовления.");Muted("20 оригинальных композиций · CC0 1.0. Шрифты Noto Serif Display и Noto Sans · SIL OFL 1.1. Чайник — оригинальный 3D-рендер. Пиалы — оригинальные фотореалистичные ИИ-иллюстрации.")}
             }
         }
         TeaDivider()
