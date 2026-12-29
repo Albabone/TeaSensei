@@ -77,7 +77,7 @@ jobs:
             timer-music-smoke/
   release:
     needs: [build, device-smoke]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.TEASENSEI_CI_SIGNING == 'enabled'
     runs-on: ubuntu-latest
     permissions:
       contents: write
