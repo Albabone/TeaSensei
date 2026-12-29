@@ -1,0 +1,45 @@
+name: Verify public 1.4.2 to 1.4.3 upgrade
+on:
+  push:
+    tags: ['v1.4.3']
+permissions:
+  contents: read
+jobs:
+  public-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the previous stable APK
+        run: |
+          curl -fLsS --retry 3 https://github.com/Albabone/TeaSensei/releases/download/v1.4.2/TeaSensei-1.4.2.apk -o old.apk
+          echo '6717e9c5a02fed29e000f893de8bb10857700af2f828f29f4d96d8d9915143d4  old.apk' | sha256sum -c -
+          for i in {1..60}; do
+            if curl -fsSL https://github.com/Albabone/TeaSensei/releases/latest/download/update.json | grep -q '1\.4\.3'; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run in-app upgrade on Android 15
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_7
+          cores: 2
+          ram-size: 2048M
+          disk-size: 4096M
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          emulator-boot-timeout: 600
+          script: python3 tools/upgrade_143.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-ui
+          path: upgrade.xml
