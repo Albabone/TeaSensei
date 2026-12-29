@@ -46,11 +46,13 @@ def action(label, click=True, installer=False):
             y1,y2=('1100','440') if attempt%12<6 else ('440','1100')
             adb('shell','input','swipe','370',y1,'370',y2,'350')
         time.sleep(1)
+    print([(n.get('package'),n.get('text'),n.get('content-desc')) for n in root.iter('node') if n.get('text') or n.get('content-desc')][:35], flush=True)
     raise RuntimeError('Missing '+label)
 
 
 if os.environ.get('CI')!='true' or adb('shell','getprop','ro.kernel.qemu').strip()!=b'1':
     raise RuntimeError('CI emulator only')
+time.sleep(20)
 adb('shell','wm','size','720x1600')
 adb('shell','wm','density','280')
 adb('shell','wm','dismiss-keyguard')
